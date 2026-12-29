@@ -1,0 +1,9 @@
+target/
+__pycache__/
+*.pyc
+*.exe
+*.pdb
+*.uf2
+*.log
+*.bin
+*.fixture

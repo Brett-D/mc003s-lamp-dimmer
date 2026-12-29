@@ -4,6 +4,8 @@ This is a generic Raspberry Pi Pico W programmer for the WL2610G-compatible rece
 
 Agents: use the [Pico programming runbook](AGENTS.md) for the operational checklist, legacy `S`/`G` diagnostic pitfalls, and explicit abort and rollback rules. The [root agent instructions](../AGENTS.md) link here as well.
 
+The [unified programmer/reader source and host CLI](unified/README.md) is now published in `pico/unified`. It adds explicit address/ROM-word operations, EEPROM read/write/erase/verify, selected full images and stock rollback; see its README for canonical SRAM build and private backup inputs.
+
 The [feature checklist](AGENTS.md#feature-checklist) distinguishes implemented public operations from missing standalone host commands. It covers ID/config/info/trim, explicit ROM addressing, full images and ROM-only boundaries, EEPROM read/write/verify, raw backups, erase modes and stock rollback.
 
 > [!CAUTION]

@@ -7,8 +7,8 @@ This is the public-safe operational checklist for the examined lamp receiver, a 
 | Feature | Public coverage / boundary |
 | --- | --- |
 | ID, config, info, trim | Read ID/config/info; config-derived trim can be supplied explicitly for recovery |
-| Explicit ROM addressing | Protocol has `0B` plus an 11-bit address and full ROM reads select every address; a standalone host address-read command is not currently exposed |
-| ROM image / ROM-only writing | Full selected-image `restore` and expected SHA exist; there is no strict ROM-only host operation that preserves config/info without writes |
+| Explicit ROM addressing | The [unified host](unified/README.md) exposes `ADDR hhhh`, `ROM-READ hhhh` and `ARM-ROM-WORD hhhh wwww`; protocol uses `0B` plus an 11-bit address |
+| ROM image / ROM-only writing | The unified job preserves intact config/info while programming ROM; it restores only if post-erase readback permits. The older generic `restore` still combines config+ROM writes and is not strict ROM-only |
 | EEPROM | Raw 128-byte read and write/verify operations exist; keep all data private and do not shift offsets |
 | Backup / rollback | Complete ID/config/info/ROM/EEPROM backup and stock rollback are documented; a ROM-only backup is incomplete |
 | Erase | Config/info page, ROM and EEPROM have distinct operations; stop after mismatch and do not auto-retry |
@@ -23,7 +23,7 @@ This is the public-safe operational checklist for the examined lamp receiver, a 
 
 BOOTSEL: unplug Pico USB, hold BOOTSEL, plug in, release and copy the generic UF2 to `RPI-RP2`. Wait for the Pico's USB serial `READY`. The Pico serial state is separate from U8 flash. The public firmware runs in Pico SRAM and contains no private target image. For the generic public tool, pass `--port <PICO_SERIAL_PORT>` explicitly: its firmware advertises VID/PID `1209:0001`, while host auto-detection currently looks for `2E8A:000A`. Do not infer success from boot or serial connection alone.
 
-The intended workflow is one canonical unified public Pico firmware for reading and writing, selected explicitly by its known build and version. Do not mix a diagnostic UF2 with a writer UF2 or carry assumptions between them. Until the unified implementation is published, name the exact build and its limitations; the public generic writer and the legacy read-only diagnostic are distinct. The old `S`/`G` troubleshooting below is only for that diagnostic build.
+The intended workflow is one canonical unified public Pico firmware for reading and writing, selected explicitly by its known build and version. Use [the unified source and host guide](unified/README.md); do not mix a diagnostic UF2 with a writer UF2 or carry assumptions between them. The public generic writer and the legacy read-only diagnostic are distinct. The old `S`/`G` troubleshooting below is only for that diagnostic build.
 
 ## 2. Wiring and electrical safety
 
@@ -55,7 +55,7 @@ Trim is `config[2] & 0x1E00`, must equal `config[7] & 0x1E00`, and differs per c
 
 ## 4. Explicit write mode and abort rules
 
-Do not assume the generic public writer is strict ROM-only. `restore` can page-erase config/info and always invokes a config+ROM writer; `--allow-rom-erase-with-config` bypasses the default page erase but still writes config and that erase path is untested. `erase-rom` only erases; `config-only` requires blank config and only writes config. If the requirement is to change ROM only and preserve config/info/EEPROM exactly, stop until a dedicated strict ROM-only mode exists and is validated; do not substitute `restore` or run an erase to “see what happens.”
+Do not assume the older generic public writer is strict ROM-only. Its `restore` can page-erase config/info and always invokes a config+ROM writer; `--allow-rom-erase-with-config` bypasses the default page erase but still writes config and that erase path is untested. Its `erase-rom` only erases; `config-only` requires blank config and only writes config. The [unified programmer](unified/README.md) is now published and has a dedicated ROM-only cursor that preserves intact config/info; it restores them only when post-erase readback permits. It is not hardware-validated in this public branch. Do not substitute the older `restore` for that mode or run an erase to “see what happens.”
 
 For an explicitly authorized, supported generic restore, supply the selected file and exact hash; do not use a default hash. A 4,096-byte selected ROM must contain 14-bit values in little-endian 16-bit containers. `--expect-hash` is currently optional in the public CLI: require it yourself for a selected image, not merely an internal upload checksum.
 

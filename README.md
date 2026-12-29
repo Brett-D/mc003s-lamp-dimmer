@@ -10,6 +10,8 @@ This is an investigation of one board set, not replacement firmware. The remote 
 
 Agents: start with the repository-root [AGENTS.md](AGENTS.md) and the [Pico programming runbook](pico/AGENTS.md) for safe wiring, read-only diagnostics, explicit write/recovery steps, and the canonical firmware workflow. These are discoverable instructions for future agents; nested Pico guidance is linked from the root.
 
+The [unified Pico programmer/reader source and host CLI](pico/unified/README.md) is published; it includes explicit addressing, ROM and EEPROM operations, stock rollback and public-safe build instructions.
+
 ## Hardware
 
 | Board marking | Observations | What remains uncertain |

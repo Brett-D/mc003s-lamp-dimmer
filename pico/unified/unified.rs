@@ -1,0 +1,384 @@
+use super::{delay_us, discharge, image, job, operations, output_setup, power_mv, power_off, power_on, protocol, read_id, reset_address, sequence, target_powered, Out, Target};
+use usb_device::prelude::*;
+use usbd_serial::SerialPort;
+
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode { Idle, Q, G, I, C, L, E, R, W, Stock, A, Addr, Word, EWrite, EErase, CErase, RErase, IWrite, CWrite }
+
+fn reset() {
+    power_off();
+    delay_us(10_000);
+}
+
+fn phase<T>(flash: bool, f: impl FnOnce() -> Result<T, &'static str>) -> Result<T, &'static str> {
+    if power_mv() >= 100 { power_off(); return Err("STOP - rail not discharged before read"); }
+    if !power_on(&mut 0, &mut 0) { power_off(); return Err("STOP - read rail failed"); }
+    if flash { output_setup(); sequence::enter_flash(&mut Target); }
+    else { output_setup(); sequence::enter_eeprom(&mut Target); }
+    let result = f();
+    if result.is_err() || discharge().is_none() {
+        power_off();
+        if result.is_err() { return result; }
+        return Err("STOP - read discharge failed");
+    }
+    result
+}
+
+fn trim_address() {
+    sequence::load_trim(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG));
+    sequence::Pins::set_address(&mut Target, 0);
+}
+
+fn cfg() -> [u16; 8] { reset_address(); sequence::read_config(&mut Target) }
+
+fn info() -> Result<[u16; 16], &'static str> {
+    let mut value = [0; 16];
+    sequence::read_info(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG), &mut value);
+    if target_powered() { Ok(value) } else { Err("STOP - info rail lost") }
+}
+
+fn eeprom() -> Result<[u16; 128], &'static str> {
+    sequence::eeprom_setup(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG));
+    let mut value = [0; 128];
+    if sequence::read_words_checked(&mut Target, &mut value, |_| target_powered()) && target_powered() { Ok(value) } else { Err("STOP - EEPROM rail lost") }
+}
+
+fn pulse(state: &mut job::State, wait: u32) -> bool {
+    let before = match super::pulse_voltage() { Some(v) => v, None => return false };
+    sequence::program_pulse_wait(&mut Target, wait);
+    let after = super::pulse_voltage().unwrap_or(u16::MAX);
+    if !state.pulse(before, after) { return false; }
+    delay_us(2);
+    true
+}
+
+fn preservation_mode(allow_blank_eeprom: bool) -> Result<(), &'static str> {
+    if !protocol::BASELINE_EXTERNAL { return Err("STOP - external BACKUP_DIR is required for target writes"); }
+    for _ in 0..2 {
+        phase(true, || { if read_id() == 0x3f1a && target_powered() { Ok(()) } else { Err("STOP - ID mismatch") } })?;
+        let c = phase(true, || { reset_address(); trim_address(); Ok(cfg()) })?;
+        if c != protocol::RECEIVER_CONFIG { return Err("STOP - exact config mismatch"); }
+        if phase(true, info)? != protocol::INFO_ROW { return Err("STOP - exact info/trim mismatch"); }
+        let e = phase(false, eeprom)?;
+        if e.iter().zip(protocol::EEPROM_SOURCE).any(|(&a,b)| a != u16::from(b))
+            && !(allow_blank_eeprom && e.iter().all(|&v| v == 0xff)) { return Err("STOP - raw EEPROM mismatch"); }
+    }
+    Ok(())
+}
+
+fn preservation() -> Result<(), &'static str> { preservation_mode(false) }
+
+fn op(mode: Mode, address: u16, word: u16, state: &mut job::State) -> Result<(), &'static str> {
+    if matches!(mode, Mode::Word | Mode::EErase | Mode::EWrite | Mode::CErase | Mode::RErase | Mode::IWrite | Mode::CWrite)
+        && !protocol::BASELINE_EXTERNAL {
+        return Err("STOP - external BACKUP_DIR is required for target writes");
+    }
+    match mode {
+        Mode::A => { phase(true, || { sequence::rom_setup(&mut Target, address); let value = sequence::Pins::read_word(&mut Target); if target_powered() { state.diagnostics.add(job::ROM, address, &[value, 0]); Ok(()) } else { Err("STOP - address read rail lost") } })?; }
+        Mode::Addr => { phase(true, || { sequence::rom_setup(&mut Target, address); if target_powered() { Ok(()) } else { Err("STOP - address rail lost") } })?; }
+        Mode::Word => {
+            if address > 0x7ff || word > 0x3fff { return Err("STOP - invalid ROM address or 14-bit word"); }
+            preservation()?;
+            phase(true, || {
+                sequence::rom_program_entry(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG));
+                sequence::Pins::set_address(&mut Target, address);
+                let current = { sequence::rom_setup(&mut Target, address); sequence::Pins::read_word(&mut Target) };
+                if current & word != current { return Err("STOP - ROM word is not subset writable"); }
+                sequence::rom_program_entry(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG));
+                sequence::Pins::set_address(&mut Target, address);
+                for _ in 0..2 { sequence::program_word(&mut Target, word); if !pulse(state, 25) { return Err("STOP - ROM word pulse failed"); } }
+                Ok(())
+            })?;
+            let actual = phase(true, || { sequence::rom_setup(&mut Target, address); let v = sequence::Pins::read_word(&mut Target); if target_powered() { Ok(v) } else { Err("STOP - ROM word verify rail lost") } })?;
+            if actual != word { return Err("STOP - ROM word verification mismatch"); }
+        }
+        Mode::EErase | Mode::EWrite => {
+            preservation_mode(mode == Mode::EWrite)?;
+            phase(false, || {
+                sequence::eeprom_setup(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG));
+                if mode == Mode::EErase {
+                    sequence::erase_prepare(&mut Target);
+                    let before = super::pulse_voltage().ok_or("STOP - EEPROM erase voltage invalid")?;
+                    sequence::erase_pulse(&mut Target);
+                    let after = super::pulse_voltage().unwrap_or(u16::MAX);
+                    sequence::erase_finish(&mut Target);
+                    if !state.pulse(before, after) { return Err("STOP - EEPROM erase pulse failed"); }
+                } else if !sequence::write_all(&mut Target, &protocol::EEPROM_SOURCE, |_| pulse(state, 15)) {
+                    return Err("STOP - EEPROM write pulse failed");
+                }
+                Ok(())
+            })?;
+            let value = phase(false, eeprom)?;
+            if mode == Mode::EErase {
+                if value.iter().any(|&v| v != 0xff) { return Err("STOP - EEPROM erase verification failed"); }
+            } else if value.iter().zip(protocol::EEPROM_SOURCE).any(|(&a,b)| a != u16::from(b)) { return Err("STOP - EEPROM verification mismatch"); }
+        }
+        Mode::CErase | Mode::RErase => {
+            preservation()?;
+            phase(true, || {
+                trim_address();
+                if mode == Mode::CErase { sequence::Pins::command(&mut Target, 0x0e); sequence::Pins::delay(&mut Target, 10); }
+                else { sequence::rom_erase_prepare(&mut Target); }
+                let before = super::pulse_voltage().ok_or("STOP - erase voltage invalid")?;
+                sequence::erase_pulse(&mut Target);
+                let after = super::pulse_voltage().unwrap_or(u16::MAX);
+                sequence::erase_finish(&mut Target);
+                if !state.pulse(before, after) { return Err("STOP - erase pulse failed"); }
+                Ok(())
+            })?;
+            if mode == Mode::RErase {
+                let mut data = [0; 2048]; phase(true, || rom(&mut data))?;
+                if data.iter().any(|&v| v != 0) { return Err("STOP - ROM erase verification failed"); }
+                if phase(true, info)? != protocol::INFO_ROW { return Err("STOP - info changed during ROM erase"); }
+            } else if phase(true, || { reset_address(); trim_address(); Ok(cfg()) })?.iter().any(|&v| v != 0) { return Err("STOP - config erase verification failed"); }
+        }
+        Mode::IWrite | Mode::CWrite => {
+            phase(true, || { if read_id() == 0x3f1a && target_powered() { Ok(()) } else { Err("STOP - ID mismatch") } })?;
+            let e = phase(false, eeprom)?;
+            if e.iter().zip(protocol::EEPROM_SOURCE).any(|(&a,b)| a != u16::from(b)) { return Err("STOP - raw EEPROM mismatch"); }
+            let current = phase(true, || { reset_address(); trim_address(); Ok(cfg()) })?;
+            if current != protocol::RECEIVER_CONFIG && current != [0; 8] { return Err("STOP - config incompatible with explicit restore"); }
+            if mode == Mode::IWrite {
+                for _ in 0..2 {
+                    phase(true, || { if sequence::write_info(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG), &protocol::INFO_ROW, |_| pulse(state, 25)) { Ok(()) } else { Err("STOP - info pulse failed") } })?;
+                }
+                if phase(true, info)? != protocol::INFO_ROW { return Err("STOP - info verification mismatch"); }
+            } else {
+                phase(true, || {
+                    sequence::load_trim(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG));
+                    if sequence::write_config(&mut Target, &protocol::RECEIVER_CONFIG, |_| pulse(state, 25)) { Ok(()) } else { Err("STOP - config pulse failed") }
+                })?;
+                if phase(true, || { reset_address(); trim_address(); Ok(cfg()) })? != protocol::RECEIVER_CONFIG { return Err("STOP - config verification mismatch"); }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn rom(out: &mut [u16; 2048]) -> Result<(), &'static str> {
+    trim_address();
+    if sequence::read_rom(&mut Target, out, |_| target_powered()) && target_powered() { Ok(()) } else { Err("STOP - ROM rail lost") }
+}
+
+fn tolerant(cfg: &[u16; 8]) -> bool {
+    operations::receiver_config_for_read(cfg, &protocol::RECEIVER_CONFIG)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn reader_tolerance_only_word1_bit0() {
+        let mut cfg = protocol::RECEIVER_CONFIG;
+        assert!(tolerant(&cfg)); cfg[1] ^= 1; assert!(tolerant(&cfg)); cfg[1] ^= 3; assert!(!tolerant(&cfg));
+    }
+}
+
+fn ready(out: &mut Out) {
+    let prefix = b"READY - selected ROM writer SHA256 ";
+    out.data[..prefix.len()].copy_from_slice(prefix);
+    let mut n = prefix.len();
+    for b in protocol::SELECTED_HASH {
+        out.data[n] = b"0123456789abcdef"[usize::from(b >> 4)];
+        out.data[n + 1] = b"0123456789abcdef"[usize::from(b & 15)];
+        n += 2;
+    }
+    let suffix = b" ARM-SELECTED-ROM; explicit modes; UNIFIED v1.0.0; FW ";
+    out.data[n..n + suffix.len()].copy_from_slice(suffix);
+    n += suffix.len();
+    for b in protocol::FIRMWARE_HASH {
+        out.data[n] = b"0123456789abcdef"[usize::from(b >> 4)];
+        out.data[n + 1] = b"0123456789abcdef"[usize::from(b & 15)];
+        n += 2;
+    }
+    let suffix = b"; S Q G I C L E R X\r\n";
+    out.data[n..n + suffix.len()].copy_from_slice(suffix);
+    n += suffix.len();
+    out.len = n;
+    out.pos = 0;
+}
+
+fn report(out: &mut Out, mode: Mode, cfg_raw: &[u16; 8], cfg_trim: &[u16; 8], info: &[u16; 16], eeprom: &[u16; 128], id: u16, valid: &[u16; 4], rom: &[u16; 2048], stage: &mut usize, idx: &mut usize) -> bool {
+    if mode == Mode::Q || mode == Mode::I {
+        if *stage == 0 { out.words(if mode == Mode::Q { b"Q ID " } else { b"ID " }, None, &[id, valid[0]]); *stage += 1; return true; }
+    }
+    if mode == Mode::Q || mode == Mode::C {
+        if *stage == 1 || (mode == Mode::C && *stage == 0) {
+            out.words(if mode == Mode::Q { b"Q CFG RAW " } else { b"CFG RAW " }, None, cfg_raw); *stage += 1; return true;
+        }
+        if *stage == 2 || (mode == Mode::C && *stage == 1) {
+            out.words(if mode == Mode::Q { b"Q CFG TRIM " } else { b"CFG TRIM " }, None, cfg_trim); *stage += 1; return true;
+        }
+    }
+    if mode == Mode::Q || mode == Mode::L {
+        if *stage == 3 || (mode == Mode::L && *stage == 0) {
+            out.words(if mode == Mode::Q { b"Q INFO " } else { b"INFO " }, Some(0x68), &info[..8]); *stage += 1; return true;
+        }
+        if *stage == 4 || (mode == Mode::L && *stage == 1) {
+            out.words(if mode == Mode::Q { b"Q INFO " } else { b"INFO " }, Some(0x70), &info[8..]); *stage += 1; return true;
+        }
+    }
+    if mode == Mode::Q && *stage == 5 { out.words(b"Q VALID ", None, valid); *stage += 1; return true; }
+    if mode == Mode::Q || mode == Mode::E {
+        if *stage == 6 || mode == Mode::E {
+            if *idx < 128 {
+                out.words(if mode == Mode::Q { b"Q EEPROM " } else { b"EEPROM " }, Some(*idx), &eeprom[*idx..*idx + 16]); *idx += 16; return true;
+            }
+            *stage = 7;
+        }
+    }
+    if mode == Mode::R || mode == Mode::G {
+        if *idx < 2048 {
+            let end = core::cmp::min(*idx + 32, 2048);
+            out.words(b"ROM ", Some(*idx), &rom[*idx..end]); *idx = end; return true;
+        }
+        if *stage < 8 { let h = image::hash(rom); let i = *stage; let b = &h[i*4..i*4+4]; out.words(b"ROM HASH ", Some(i), &[u16::from_be_bytes([b[0], b[1]]), u16::from_be_bytes([b[2], b[3]])]); *stage += 1; return true; }
+    }
+    false
+}
+
+pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut SerialPort<'a, rp2040_hal::usb::UsbBus>) -> ! {
+    let mut out = Out::new();
+    let mut writer = job::State::new();
+    let mut mode = Mode::Idle;
+    let mut parser = protocol::FlashArmParser::new();
+    let mut selected = [0; 2048];
+    let mut scratch = [0; 2048];
+    let mut rom_data = [0; 2048];
+    let mut cfg_raw = [0; 8];
+    let mut cfg_trim = [0; 8];
+    let mut info_data = [0; 16];
+    let mut eeprom_data = [0; 128];
+    let mut valid = [0; 4];
+    let mut chip = 0;
+    let mut stage = 0usize;
+    let mut idx = 0usize;
+    let mut diag = 0usize;
+    let mut busy = false;
+    let mut write_error = None::<&'static str>;
+    let mut last = super::get(0x4005400c);
+    let mut input = [0u8; 64];
+    let mut input_len = 0usize;
+    let mut address = 0u16;
+    let mut word = 0u16;
+    reset();
+    loop {
+        usb.poll(&mut [serial]);
+        let now = super::get(0x4005400c);
+        if serial.dtr() {
+            let mut req = [0; 8];
+            if let Ok(n) = serial.read(&mut req) {
+                for &b in &req[..n] {
+                    if b == b'X' && !busy {
+                        reset(); mode = Mode::Idle; stage = 0; idx = 0; diag = 0; out.len = 0; out.text(b"RESET - ready; no automatic retry\r\n"); continue;
+                    }
+                    if b == b'S' && input_len == 0 { out.words(b"RAIL MV ", None, &[power_mv(), u16::from(target_powered()), u16::from(busy)]); continue; }
+                    if mode == Mode::Idle && !busy {
+                        if let Some(command) = parser.feed(b) {
+                            if command == protocol::FlashArmCommand::Selected {
+                                mode = Mode::W; busy = true; stage = 0; idx = 0; diag = 0; input_len = 0; out.len = 0; out.text(b"ARMED - flash writer typed command accepted\r\n");
+                            }
+                            continue;
+                        }
+                        if b == b'\r' || b == b'\n' || b == b'Q' || b == b'G' {
+                            if b == b'Q' || b == b'G' { if input_len != 0 { input_len = 0; continue; } input[0] = b; input_len = 1; }
+                            if input_len == 0 { continue; }
+                            let mut fields = input[..input_len].split(|&v| v == b' ');
+                            let cmd = fields.next().unwrap_or_default();
+                            let arg = fields.next().unwrap_or_default();
+                            let value = fields.next().unwrap_or_default();
+                            let chosen = match cmd {
+                                b"I" => Some(Mode::I), b"C" => Some(Mode::C), b"L" => Some(Mode::L), b"E" => Some(Mode::E), b"R" => Some(Mode::R),
+                                b"Q" => Some(Mode::Q), b"G" => Some(Mode::G), b"ADDR" => Some(Mode::Addr), b"ROM-READ" => Some(Mode::A),
+                                b"ARM-ROM-WORD" => Some(Mode::Word), b"CONFIG-READ" => Some(Mode::C), b"INFO-READ" => Some(Mode::L), b"EEPROM-READ" => Some(Mode::E),
+                                b"ARM-EEPROM-WRITE" => Some(Mode::EWrite), b"ARM-EEPROM-ERASE" => Some(Mode::EErase), b"ARM-CONFIG-ERASE" => Some(Mode::CErase),
+                                b"ARM-ROM-ERASE" => Some(Mode::RErase), b"ARM-INFO-WRITE" => Some(Mode::IWrite), b"ARM-CONFIG-WRITE" => Some(Mode::CWrite),
+                                b"ARM-STOCK-ROLLBACK" => Some(Mode::Stock), _ => None,
+                            };
+                            if let Some(chosen) = chosen {
+                                if matches!(chosen, Mode::Addr | Mode::A | Mode::Word) {
+                                    if let Some(v) = operations::hex(arg) { address = v; } else { out.text(b"STOP - missing or invalid address\r\n"); input_len = 0; continue; }
+                                    if address > 0x7ff { out.text(b"STOP - ROM address exceeds 07FF\r\n"); input_len = 0; continue; }
+                                }
+                                if chosen == Mode::Word {
+                                    if let Some(v) = operations::hex(value) { word = v; } else { out.text(b"STOP - missing or invalid 14-bit word\r\n"); input_len = 0; continue; }
+                                    if word > 0x3fff { out.text(b"STOP - ROM word exceeds 14 bits\r\n"); input_len = 0; continue; }
+                                }
+                                mode = chosen; busy = true; stage = 0; idx = 0; diag = 0; out.len = 0;
+                            } else if cmd != b"ARM-SELECTED-ROM" { out.text(b"STOP - unknown command\r\n"); }
+                            input_len = 0;
+                        } else if input_len < input.len() { input[input_len] = b; input_len += 1; } else { input_len = 0; out.text(b"STOP - command too long\r\n"); }
+                    }
+                }
+            }
+        }
+        if mode == Mode::Idle && now.wrapping_sub(last) >= 200_000 && serial.dtr() && out.len == 0 { last = now; ready(&mut out); }
+        if mode != Mode::Idle && busy && out.len == 0 {
+            if mode == Mode::W || mode == Mode::Stock {
+                writer = job::State::new();
+                if mode == Mode::Stock {
+                    writer.rom_valid = true;
+                    write_error = super::flash::run_stock(&mut selected, &mut scratch, &mut writer).err();
+                } else {
+                    writer.rom_valid = super::flash::load_image(&mut selected);
+                    write_error = super::flash::run(&mut selected, &mut scratch, &mut writer).err();
+                }
+                power_off(); busy = false; stage = 0; idx = 0; diag = 0;
+            } else if matches!(mode, Mode::A | Mode::Addr | Mode::Word | Mode::EWrite | Mode::EErase | Mode::CErase | Mode::RErase | Mode::IWrite | Mode::CWrite) {
+                writer = job::State::new();
+                write_error = op(mode, address, word, &mut writer).err();
+                power_off(); busy = false; stage = 0; idx = 0; diag = 0;
+            } else {
+                let result = (|| -> Result<(), &'static str> {
+                    if mode == Mode::Q || mode == Mode::I {
+                        phase(true, || { chip = read_id(); if target_powered() { Ok(()) } else { Err("STOP - ID rail lost") } })?;
+                        valid[0] = u16::from(chip == 0x3f1a);
+                    }
+                    if mode == Mode::Q || mode == Mode::C {
+                        phase(true, || { cfg_raw = cfg(); if target_powered() { Ok(()) } else { Err("STOP - config rail lost") } })?;
+                        phase(true, || { reset_address(); trim_address(); cfg_trim = cfg(); if target_powered() { Ok(()) } else { Err("STOP - trim config rail lost") } })?;
+                        valid[1] = u16::from(tolerant(&cfg_raw) && tolerant(&cfg_trim));
+                    }
+                    if mode == Mode::Q || mode == Mode::L { info_data = phase(true, info)?; valid[2] = u16::from(info_data == protocol::INFO_ROW); }
+                    if mode == Mode::Q || mode == Mode::E { eeprom_data = phase(false, eeprom)?; valid[3] = u16::from(eeprom_data.iter().zip(protocol::EEPROM_SOURCE).all(|(&v,b)| v == u16::from(b))); }
+                    if mode == Mode::G {
+                        for _ in 0..20 {
+                            let c = phase(true, || {
+                                let id = read_id();
+                                reset_address(); let c = cfg();
+                                reset_address(); let mut row = [0; 16];
+                                sequence::read_info(&mut Target, protocol::eeprom_parameter(&protocol::RECEIVER_CONFIG), &mut row);
+                                if id != 0x3f1a || !tolerant(&c) || row != protocol::INFO_ROW || !target_powered() { return Err("STOP - cycle ID/config/info mismatch"); }
+                                Ok(c)
+                            })?;
+                            cfg_raw = c;
+                            usb.poll(&mut [serial]);
+                        }
+                        phase(true, || rom(&mut rom_data))?;
+                    } else if mode == Mode::R { phase(true, || rom(&mut rom_data))?; }
+                    Ok(())
+                })();
+                busy = false; stage = 0; idx = 0;
+                if let Err(msg) = result { out.error(msg); mode = Mode::Idle; continue; }
+            }
+        }
+        if (mode == Mode::W || mode == Mode::Stock) && !busy && out.len == 0 {
+            if stage == 0 { out.words(b"FLASH STEP ", None, &[writer.step as u16]); stage = 1; }
+            else if stage == 1 && diag < writer.diagnostics.len { out.flash_event(&writer.diagnostics.items[diag]); diag += 1; }
+            else if stage == 1 && idx < writer.count { out.words(b"PULSE ", Some(idx), &[writer.pulses[idx*2], writer.pulses[idx*2+1]]); idx += 1; }
+            else if stage == 1 { if let Some(msg) = write_error { out.error(msg); } else { out.text(b"DONE - selected ROM verified; config/info/EEPROM unchanged\r\n"); } stage = 2; mode = Mode::Idle; }
+        } else if matches!(mode, Mode::A | Mode::Addr | Mode::Word | Mode::EWrite | Mode::EErase | Mode::CErase | Mode::RErase | Mode::IWrite | Mode::CWrite) && !busy && out.len == 0 {
+            if stage == 0 && diag < writer.diagnostics.len { out.flash_event(&writer.diagnostics.items[diag]); diag += 1; }
+            else if stage == 0 && idx < writer.count { out.words(b"PULSE ", Some(idx), &[writer.pulses[idx*2], writer.pulses[idx*2+1]]); idx += 1; }
+            else if stage == 0 { if let Some(msg) = write_error { out.error(msg); } else if mode == Mode::Addr { out.words(b"ADDR ", None, &[address]); } else { out.text(b"DONE - explicit operation complete\r\n"); } stage = 1; }
+            else { if mode == Mode::Addr { out.text(b"DONE - address selected\r\n"); } mode = Mode::Idle; }
+        } else if mode != Mode::Idle && !busy && out.len == 0 {
+            if !report(&mut out, mode, &cfg_raw, &cfg_trim, &info_data, &eeprom_data, chip, &valid, &rom_data, &mut stage, &mut idx) {
+                let text: &[u8] = match mode { Mode::Q => b"DONE - quick read-only checks; Q may be repeated\r\n", Mode::G => b"DONE - full ROM 2048 words\r\n", Mode::R => b"DONE - ROM 2048 words\r\n", _ => b"DONE - read-only\r\n" };
+                out.text(text); mode = Mode::Idle;
+            }
+        }
+        if out.len > 0 { if let Ok(n) = serial.write(&out.data[out.pos..out.len]) { out.pos += n; if out.pos == out.len { out.len = 0; out.pos = 0; } } }
+    }
+}
