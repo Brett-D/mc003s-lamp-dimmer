@@ -23,6 +23,8 @@ This is the public-safe operational checklist for the examined lamp receiver, a 
 
 BOOTSEL: unplug Pico USB, hold BOOTSEL, plug in, release and copy the generic UF2 to `RPI-RP2`. Wait for the Pico's USB serial `READY`. The Pico serial state is separate from U8 flash. The public firmware runs in Pico SRAM and contains no private target image. For the generic public tool, pass `--port <PICO_SERIAL_PORT>` explicitly: its firmware advertises VID/PID `1209:0001`, while host auto-detection currently looks for `2E8A:000A`. Do not infer success from boot or serial connection alone.
 
+The intended workflow is one canonical unified public Pico firmware for reading and writing, selected explicitly by its known build and version. Do not mix a diagnostic UF2 with a writer UF2 or carry assumptions between them. Until the unified implementation is published, name the exact build and its limitations; the public generic writer and the legacy read-only diagnostic are distinct. The old `S`/`G` troubleshooting below is only for that diagnostic build.
+
 ## 2. Wiring and electrical safety
 
 Mains and USB must never coexist. Disconnect mains, safely discharge stored energy and isolate the receiver logic board from the mains stage before attaching a Pico, PC or analyzer. Do not probe energized mains. Verify header orientation and continuity on each board; do not infer J1 from J2.

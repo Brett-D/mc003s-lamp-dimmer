@@ -6,5 +6,6 @@ Start with [the Pico programming agent runbook](pico/AGENTS.md) before investiga
 - Mains and USB must never coexist. Isolate the receiver from the lamp mains stage, disconnect mains and safely discharge stored energy before connecting a Pico, computer or analyzer. Do not probe energized mains.
 - Keep all ROM/EEPROM backups, config/trim/info, pairing identifiers, device hashes and raw logs private. Use placeholders in public docs and commands; never put private local paths in Git.
 - The Pico UF2 is loaded into **Pico SRAM**. BOOTSEL loads the Pico only; it does not erase or program U8. Distinguish this from a target flash operation.
+- Use one canonical public Pico firmware for reads and writes once the unified implementation is published; do not mix reader/writer UF2s or old diagnostic builds. Until then, identify the exact build and its limits before sending any command. The generic public writer is not a strict ROM-only replacement for a private recovery tool.
 - A `STOP` is not an instruction to retry. Diagnose the failure; the legacy diagnostic reader may need a Pico reload/reset, not a U8 recovery. See the [runbook troubleshooting section](pico/AGENTS.md#legacy-diagnostic-reader-and-id-failures).
 - Do not alter the separate modified lamp firmware work as part of Pico documentation or programmer tasks.
