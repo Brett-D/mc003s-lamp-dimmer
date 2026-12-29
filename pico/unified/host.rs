@@ -3,6 +3,7 @@
 #[path = "image.rs"] mod image;
 #[path = "job.rs"] mod job;
 #[path = "operations.rs"] mod operations;
+#[path = "reader.rs"] mod reader;
 
 use std::{env, fs::File, io::{BufWriter, Write}, path::Path};
 use sequence::Pins;

@@ -7,6 +7,25 @@ import struct
 import sys
 import time
 
+def serial_lines(serial, deadline):
+    pending = bytearray()
+    while time.monotonic() < deadline:
+        if hasattr(serial, "read") and not hasattr(serial, "readline"):
+            chunk = serial.read(8192)
+        elif hasattr(serial, "in_waiting"):
+            chunk = serial.read(min(serial.in_waiting or 1, 8192))
+        else:
+            chunk = serial.readline()
+        if not chunk: continue
+        pending.extend(chunk)
+        rows = pending.split(b"\n")
+        pending = rows.pop()
+        for row in rows:
+            line = row.decode("ascii", errors="backslashreplace").strip()
+            if line: yield line
+        if len(pending) > 8192: raise ValueError("serial stream has no line boundary; do not re-arm")
+    if pending: raise ValueError("timeout with an incomplete serial frame; do not re-arm")
+
 from image_validation import CONFIG, EEPROM_HASH, INFO, eeprom, hash_pin, validate
 
 TOKEN = b"ARM-SELECTED-ROM"
@@ -123,6 +142,7 @@ class Collector:
         self.rollback_source = hash_pin(rollback_source) if rollback_source else None
         self.events = defaultdict(list)
         self.pulses = set()
+        self.bad_pulses = 0
         self.step = None
         self.done = False
 
@@ -135,12 +155,12 @@ class Collector:
             self.events[(kind, phase)].append(values)
         elif line.startswith("FLASH STEP "):
             self.step = int(line.split()[2], 16)
-        elif line.startswith("PULSE "):
-            _, index, before, after = line.split()
-            index = int(index, 16)
-            if index in self.pulses or not (3000 <= int(before, 16) <= 3600 and 3000 <= int(after, 16) <= 3600):
-                raise ValueError("invalid or repeated pulse diagnostics")
-            self.pulses.add(index)
+        elif line.startswith("PULSE"):
+            match = re.fullmatch(r"PULSE ([0-9a-fA-F]{4}) ([0-9a-fA-F]{4}) ([0-9a-fA-F]{4})", line)
+            if not match: self.bad_pulses += 1; return
+            index, before, after = (int(v, 16) for v in match.groups())
+            if index in self.pulses or not (3000 <= before <= 3600 and 3000 <= after <= 3600): self.bad_pulses += 1
+            else: self.pulses.add(index)
         elif line.startswith("STOP"):
             raise ValueError(line)
         elif line.startswith("DONE"):
@@ -231,8 +251,8 @@ class Collector:
             if not erased or info_restore != [(2, 0, 0)] or self.row(0x42) != INFO:
                 raise ValueError("info restoration diagnostics missing or invalid")
             expected += 32
-        if self.pulses != set(range(expected)):
-            raise ValueError(f"expected {expected} contiguous pulses, got {len(self.pulses)}")
+        if self.bad_pulses or self.pulses != set(range(expected)):
+            raise ValueError(f"target readback verified; incomplete pulse telemetry: {len(self.pulses)}/{expected} valid, {self.bad_pulses} malformed/invalid/duplicate; do not re-arm")
 
 
 def main():
@@ -305,16 +325,14 @@ def main():
     ee = {}
     capture = Capture()
     with Serial(ports[0].device, 115200, timeout=2) as serial:
-        serial.reset_input_buffer()
+        if not args.listen:
+            serial.reset_input_buffer()
         if cmd and not needs_arm:
             data = cmd
             serial.write(data.encode("ascii") + b"\n")
             serial.flush()
             sent = True
-        while time.monotonic() < end:
-            line = serial.readline().decode("ascii", errors="replace").strip()
-            if not line:
-                continue
+        for line in serial_lines(serial, end):
             print(line, flush=True)
             if args.log:
                 with args.log.open("a", encoding="ascii") as log:

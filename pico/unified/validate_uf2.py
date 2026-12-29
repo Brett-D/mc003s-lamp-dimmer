@@ -64,13 +64,16 @@ def validate_timing(path):
     from elftools.elf.elffile import ELFFile
     names = ("get", "set", "line", "data_input", "data_output", "quiet", "output_setup", "delay_us",
              "bits", "command", "reset_address", "set_address", "enter", "enter_eeprom", "word",
-             "read_id", "config", "config_variant", "rom_setup", "read_info", "read_eeprom")
+             "read_id", "config", "config_variant", "rom_setup", "read_info", "read_eeprom",
+             "read_eeprom_words", "adc_raw", "power_mv", "power_on", "load_trim", "advance")
     with Path(path).open("rb") as stream:
         elf = ELFFile(stream)
         data = elf.get_section_by_name(".data")
         if data is None or not data["sh_flags"] & 4 or data["sh_addr"] != 0x20000000:
             raise ValueError("timing functions do not have executable RAM section at 0x20000000")
         symbols = {s.name: s for s in elf.get_section_by_name(".symtab").iter_symbols() if s["st_info"]["type"] == "STT_FUNC"}
+        if not any("6reader" in key and "5Phase5start" in key and s["st_shndx"] == elf.get_section_index(".data") for key, s in symbols.items()):
+            raise ValueError("reader power-to-entry routine is not in SRAM")
         for name in names:
             suffix = f"{len(name)}{name}"
             found = [s for key, s in symbols.items() if key.endswith(suffix) and "9wl2610_id" in key and not key.startswith("__Thumbv6MABSLongThunk")]
@@ -78,7 +81,7 @@ def validate_timing(path):
                 raise ValueError(f"timing function {name} is not resident in executable RAM")
         if not any(s["p_type"] == "PT_LOAD" and s["p_vaddr"] == data["sh_addr"] and s["p_paddr"] >= BASE and s["p_filesz"] >= data["sh_size"] for s in elf.iter_segments()):
             raise ValueError("executable RAM timing section lacks a flash load segment")
-    return len(names), data["sh_size"]
+    return len(names) + 1, data["sh_size"]
 
 
 def main():

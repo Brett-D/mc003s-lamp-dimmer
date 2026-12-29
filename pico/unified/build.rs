@@ -23,7 +23,7 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_SELECTED_WRITER").is_some() {
         use sha2::{Digest, Sha256};
         let mut firmware = Sha256::new();
-        for name in ["main.rs", "unified.rs", "operations.rs", "selected.rs", "job.rs", "sequence.rs", "protocol.rs", "image.rs"] {
+        for name in ["main.rs", "unified.rs", "operations.rs", "reader.rs", "selected.rs", "job.rs", "sequence.rs", "protocol.rs", "image.rs"] {
             println!("cargo:rerun-if-changed={name}");
             firmware.update(name.as_bytes());
             firmware.update(std::fs::read(name).expect("firmware source missing"));

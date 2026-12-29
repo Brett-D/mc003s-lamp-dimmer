@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from collect_selected_rom import Capture, Collector, DONE, TOKEN, arm_for_ready, main, read_regions, ready_expected, ready_hash
+from collect_selected_rom import Capture, Collector, DONE, TOKEN, arm_for_ready, main, read_regions, ready_expected, ready_hash, serial_lines
 from image_validation import CONFIG, INFO, KNOWN_PRIOR_HASH, STOCK_HASH, validate, synthetic_stock
 from ram_uf2 import package, uf2_blocks
 from validate_uf2 import BASE, FAMILY, FLAGS, MAGIC0, MAGIC1, MAGIC_END, crc, validate as validate_uf2
@@ -180,6 +180,13 @@ class CollectorTests(unittest.TestCase):
         source = (HERE / "unified.rs").read_text()
         self.assertIn("Decoder::new()", source)
 
+    def test_split_serial_frames_are_reassembled(self):
+        import time
+        class Serial:
+            def __init__(self): self.chunks = iter([b"REA", b"DY - x\r", b"\nPULSE 000", b"0 0C80 0C81\n"])
+            def read(self, size): return next(self.chunks, b"")
+        self.assertEqual(list(serial_lines(Serial(), time.monotonic()+1)), ["READY - x", "PULSE 0000 0C80 0C81"])
+
     def test_rollback_host_dispatch_sends_arm_only_after_matching_ready(self):
         class Port:
             device = "FAKE"
@@ -193,7 +200,8 @@ class CollectorTests(unittest.TestCase):
             def reset_input_buffer(self): pass
             def __enter__(self): return self
             def __exit__(self, *args): pass
-            def readline(self): return self.lines.pop(0)
+            def readline(self): return self.lines.pop(0) + b"\n" if self.lines else b""
+            def read(self, size): return self.readline()
             def write(self, value): self.writes.append(value)
             def flush(self): pass
         serial = Serial(self.sha)
@@ -218,7 +226,7 @@ class CollectorTests(unittest.TestCase):
             def reset_input_buffer(self): pass
             def __enter__(self): return self
             def __exit__(self, *args): pass
-            def readline(self): return self.lines.pop(0)
+            def readline(self): return self.lines.pop(0) + b"\n" if self.lines else b""
             def write(self, value): self.writes.append(value)
             def flush(self): pass
         with tempfile.TemporaryDirectory() as tmp:

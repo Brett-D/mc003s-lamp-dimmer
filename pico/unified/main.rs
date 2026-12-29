@@ -16,6 +16,8 @@ mod job;
 mod unified;
 #[cfg(feature = "unified")]
 mod operations;
+#[cfg(feature = "unified")]
+mod reader;
 mod protocol;
 #[cfg(any(feature = "eeprom-writer", feature = "flash-writer"))]
 mod sequence;
@@ -250,6 +252,17 @@ fn config_variant(initial_zero: bool, following_zero: bool, extra_clock: bool) -
 fn target_powered() -> bool {
     sensed()
 }
+#[cfg(feature = "gpio-power")]
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
+fn adc_raw() -> u16 {
+    set(ADC, 1 | 4);
+    let start = get(0x4005400c);
+    while get(ADC) & (1 << 8) == 0 {
+        if get(0x4005400c).wrapping_sub(start) > 1000 { return 0xffff; }
+    }
+    (get(ADC + 4) & 0xfff) as u16
+}
 fn sensed() -> bool {
     #[cfg(feature = "gpio-power")]
     return protocol::rail_on(power_mv());
@@ -276,17 +289,8 @@ fn power_init() {
     delay_us(100);
 }
 #[cfg(feature = "gpio-power")]
-fn adc_raw() -> u16 {
-    set(ADC, 1 | 4);
-    let start = get(0x4005400c);
-    while get(ADC) & (1 << 8) == 0 {
-        if get(0x4005400c).wrapping_sub(start) > 1000 {
-            return 0xffff;
-        }
-    }
-    (get(ADC + 4) & 0xfff) as u16
-}
-#[cfg(feature = "gpio-power")]
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn power_mv() -> u16 {
     protocol::adc_mv(adc_raw())
 }
@@ -302,6 +306,8 @@ fn power_off() {
     set(SIO + 0x28, POWER_MASK);
 }
 #[cfg(feature = "gpio-power")]
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn power_on(startup_min: &mut u16, rise_us: &mut u16) -> bool {
     let initial = power_mv();
     if protocol::rail_on(initial) || initial >= 100 {
