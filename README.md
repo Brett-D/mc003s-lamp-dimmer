@@ -8,6 +8,8 @@ This is an investigation of one board set, not replacement firmware. The remote 
 
 [Hardware](#hardware) · [Input handling](#input-handling) · [Radio payload](#radio-payload) · [Firmware map](#firmware-map) · [Readout comparison](#readout-comparison) · [Open questions](#open-questions) · [Pico programmer](pico/README.md)
 
+Agents: start with [AGENTS.md](AGENTS.md) and the [Pico programming runbook](pico/AGENTS.md) for safe wiring, read-only diagnostics, and explicit write/recovery steps.
+
 ## Hardware
 
 | Board marking | Observations | What remains uncertain |
