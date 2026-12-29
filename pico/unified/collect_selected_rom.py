@@ -108,6 +108,10 @@ class Capture:
                     if prefix in self.fields: raise ValueError("repeated read diagnostics")
                     self.fields[prefix] = tuple(int(w, 16) for w in line[len(prefix):].split())
                     break
+            if line.startswith("READ KEY "):
+                values = tuple(int(w, 16) for w in line[len("READ KEY "):].split())
+                if len(values) != 4 or values[3] != values[1] ^ values[2]: raise ValueError("invalid key diagnostic")
+                self.fields["READ KEY "] = values
 
     def finish(self, mode, rom_out=None, eeprom_out=None):
         if self.invalid: raise ValueError("invalid or duplicate ROM/EEPROM data")

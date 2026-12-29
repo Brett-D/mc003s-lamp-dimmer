@@ -35,22 +35,32 @@ fn logged_phase<T>(reads: &mut ReadLog, index: usize, flash: bool, rails: &mut [
     result
 }
 
-impl reader::Port for Target {
+impl reader::ProbePins for Target {
+    #[inline(always)] fn sample_pads(&mut self) -> u16 { ((super::get(super::SIO + 4) >> super::D) & 7) as u16 }
+}
+#[derive(Default)]
+struct ReadPort { probe: Option<reader::KeyProbe> }
+impl reader::Port for ReadPort {
     #[inline(always)] fn mv(&mut self) -> u16 { power_mv() }
     #[inline(always)] fn hold_low(&mut self) { output_setup(); delay_us(3); }
-    #[inline(always)] fn pins(&mut self) -> u16 { ((super::get(super::SIO + 4) >> super::D) & 7) as u16 }
+    #[inline(always)] fn pins(&mut self) -> u16 { reader::ProbePins::sample_pads(&mut Target) }
     #[inline(always)] fn raise(&mut self, rise: &mut u16) -> bool { power_on(&mut 0, rise) }
     #[inline(always)] fn micros(&mut self) -> u32 { super::get(0x4005400c) }
-    #[inline(always)] fn enter(&mut self, flash: bool) { if flash { super::enter(); } else { super::enter_eeprom(); } }
+    #[inline(always)] fn enter(&mut self, flash: bool) -> reader::Result<()> {
+        if !flash { super::enter_eeprom(); }
+        else if let Some(probe) = &mut self.probe { output_setup(); probe.keys(&mut Target)?; reset_address(); }
+        else { super::enter(); }
+        Ok(())
+    }
     fn discharge(&mut self) -> Option<(u16, u16)> { discharge() }
     fn quiet(&mut self) { super::quiet(); }
 }
 
-struct ReadLog { phases: [reader::Phase; 21], count: usize }
+struct ReadLog { phases: [reader::Phase; 21], count: usize, port: ReadPort }
 impl ReadLog {
     fn read<T>(&mut self, flash: bool, f: impl FnOnce() -> reader::Result<T>) -> reader::Result<T> {
         let phase = self.phases.get_mut(self.count).ok_or("STOP - too many reader phases")?;
-        self.count += 1; phase.read(&mut Target, flash, f)
+        self.count += 1; phase.read(&mut self.port, flash, f)
     }
 }
 
@@ -228,7 +238,7 @@ fn ready(out: &mut Out) {
         out.data[n + 1] = b"0123456789abcdef"[usize::from(b & 15)];
         n += 2;
     }
-    let suffix = b" UNIFIED v1.0.4; FW ";
+    let suffix = b" UNIFIED v1.0.5; FW ";
     out.data[n..n + suffix.len()].copy_from_slice(suffix);
     n += suffix.len();
     for b in protocol::FIRMWARE_HASH {
@@ -299,7 +309,7 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
     let mut backup = false;
     let mut rails = [0; 12];
     let mut rail_idx = 0usize;
-    let mut reads = ReadLog { phases: [reader::Phase::EMPTY; 21], count: 0 };
+    let mut reads = ReadLog { phases: [reader::Phase::EMPTY; 21], count: 0, port: ReadPort::default() };
     let mut read_error = None::<&'static str>;
     let mut chip = 0;
     let mut stage = 0usize;
@@ -335,6 +345,7 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
                     mode = cmd.mode; address = cmd.address; word = cmd.word; busy = true;
                     stage = 0; idx = 0; diag = 0; rail_idx = 0; rails = [0; 12]; read_error = None;
                     reads.count = 0; chip = 0xffff; valid = [0; 4];
+                    reads.port.probe = if mode == Mode::I { Some(reader::KeyProbe::default()) } else { None };
                     if matches!(mode, Mode::W | Mode::Stock) { out.text(b"ARMED - flash writer typed command accepted\r\n"); }
                     break;
                 }
@@ -444,6 +455,10 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
                 let index = rail_idx - entry_base;
                 out.words(b"READ ENTRY ", Some(index), &reads.phases[index].entry);
                 rail_idx += 1; continue;
+            }
+            if let Some(probe) = reads.port.probe.take() {
+                out.words(b"READ KEY ", None, &[probe.samples, probe.expected, probe.actual, probe.expected ^ probe.actual]);
+                continue;
             }
             if rail_idx < 100 && reads.count > 0 && rail_idx >= match mode { Mode::Q => 4, Mode::C | Mode::G => 2, Mode::I | Mode::L | Mode::E | Mode::R | Mode::A | Mode::Addr => 1, _ => 0 } {
                 let base = match mode { Mode::Q => 4, Mode::C | Mode::G => 2, Mode::I | Mode::L | Mode::E | Mode::R | Mode::A | Mode::Addr => 1, _ => 0 };
