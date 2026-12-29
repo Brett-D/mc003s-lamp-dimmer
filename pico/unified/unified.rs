@@ -2,6 +2,10 @@ use super::{delay_us, discharge, image, job, operations, output_setup, power_mv,
 use usb_device::prelude::*;
 use usbd_serial::SerialPort;
 
+#[cfg(feature = "unified")]
+#[link_section = ".boot2"]
+#[used]
+static BOOT2: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode { Idle, Q, G, I, C, L, E, R, W, Stock, A, Addr, Word, EWrite, EErase, CErase, RErase, IWrite, CWrite }
@@ -310,8 +314,8 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
                             }
                             continue;
                         }
-                        if b == b'\r' || b == b'\n' || b == b'Q' || b == b'G' {
-                            if b == b'Q' || b == b'G' { if input_len != 0 { input_len = 0; continue; } input[0] = b; input_len = 1; }
+                        if b == b'\r' || b == b'\n' || ((b == b'Q' || b == b'G') && input_len == 0) {
+                            if b == b'Q' || b == b'G' { input[0] = b; input_len = 1; }
                             if input_len == 0 { continue; }
                             let mut fields = input[..input_len].split(|&v| v == b' ');
                             let cmd = fields.next().unwrap_or_default();

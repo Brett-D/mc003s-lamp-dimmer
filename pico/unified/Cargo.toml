@@ -22,9 +22,11 @@ cortex-m = "0.7"
 rp2040-hal = { version = "0.12", features = ["rt", "critical-section-impl"] }
 usb-device = "0.3"
 usbd-serial = "0.2"
+rp2040-boot2 = "0.3"
 
 [build-dependencies]
 sha2 = "0.10"
+
 
 [profile.release]
 opt-level = "s"

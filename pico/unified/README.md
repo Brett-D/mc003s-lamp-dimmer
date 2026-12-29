@@ -1,6 +1,6 @@
 # Unified Pico W programmer / reader
 
-This is the public unified source for the `3F1A` receiver variant. It combines read/status, explicit ROM addressing, ROM-word and full-image programming, EEPROM read/write/erase/verify, separate config/info/ROM erase operations, and stock rollback. The canonical public build runs from **Pico SRAM**. `BOOTSEL` loads the Pico only; it does not erase or program U8. The package is not a hardware-validated recovery artifact. No real ROM/EEPROM, pairing data, private hashes or paths are included.
+This is the public unified source for the `3F1A` receiver variant. It combines read/status, explicit ROM addressing, ROM-word and full-image programming, EEPROM read/write/erase/verify, separate config/info/ROM erase operations, and stock rollback. The canonical public build runs from **Pico SRAM**. `BOOTSEL` loads the Pico only; it does not erase or program U8. The package is not a hardware-validated recovery artifact and is not ready for hardware writes without separate authorization and verification. No real ROM/EEPROM, pairing data, private hashes or paths are included.
 
 See the [agent runbook](../AGENTS.md), [current J1 wiring](../images/pico-w-j1-current-power.svg), and [historical J2 photo](../images/Pico-W-J2-wiring.png).
 
@@ -63,3 +63,5 @@ python -m unittest discover -s pico/unified -p "test_*.py"
 ```
 
 Create `pico/unified/target` first if absent; on non-Windows use an output filename appropriate to the host. Tests generate synthetic images in memory or temporary paths; no raw target data is committed. The public firmware is host-tested and cross-built, but is not hardware-validated; never retry an erase after `STOP`. The current public default is SRAM, not Pico flash; `--flash` in the packaging script is not used by this public workflow. When packaging a separately linked persistent Pico-flash ELF, the UF2 header must set `0x2000` (family-ID-present) for **both** SRAM and flash blocks; the RP2040 family ID is `0xe48bff56`. This is Pico flash, never U8 flash.
+
+For persistent flash experiments only, timing-critical GPIO/entry/read functions are placed in executable SRAM (`.data`, initialized from flash) with inlining disabled. The public linker still defaults to SRAM; set `PICO_PERSISTENT_FLASH=1` for the optional flash linker configuration and package with `--flash`. `python pico/unified/validate_uf2.py <PERSISTENT_UF2> --elf <PERSISTENT_ELF>` checks the 21 timing functions and their flash load segment; it is not a hardware timing guarantee.

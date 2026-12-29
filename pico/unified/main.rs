@@ -30,23 +30,35 @@ const POWER_MASK: u32 = (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9);
 #[cfg(feature = "gpio-power")]
 const ADC: usize = 0x4004c000;
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn get(addr: usize) -> u32 {
     unsafe { core::ptr::read_volatile(addr as *const u32) }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn set(addr: usize, val: u32) {
     unsafe { core::ptr::write_volatile(addr as *mut u32, val) }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn line(n: u32, high: bool) {
     set(SIO + if high { 0x14 } else { 0x18 }, 1 << n);
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn data_input() {
     set(SIO + 0x28, 1 << D);
     set(PADS + D as usize * 4, 0x42 | 0x08);
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn data_output() {
     set(PADS + D as usize * 4, 0x42);
     set(SIO + 0x24, 1 << D);
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn quiet() {
     line(D, false);
     line(C, false);
@@ -56,6 +68,8 @@ fn quiet() {
     set(PADS + C as usize * 4, 0x42);
     set(PADS + M as usize * 4, 0x42);
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn output_setup() {
     line(D, false);
     line(C, false);
@@ -63,12 +77,16 @@ fn output_setup() {
     data_output();
     set(SIO + 0x24, (1 << C) | (1 << M));
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn delay_us(us: u32) {
     let start = get(0x4005400c);
     while get(0x4005400c).wrapping_sub(start) < us {
         core::hint::spin_loop();
     }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn bits(value: u32, width: u8) {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -87,6 +105,8 @@ fn bits(value: u32, width: u8) {
         }
     }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn command(value: u32) {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -104,11 +124,15 @@ fn command(value: u32) {
         delay_us(3);
     }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn reset_address() {
     command(0x0f);
     set_address(0);
     delay_us(1000);
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn set_address(address: u16) {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -122,6 +146,8 @@ fn set_address(address: u16) {
         delay_us(3);
     }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn enter() {
     output_setup();
     delay_us(125);
@@ -136,6 +162,8 @@ fn enter() {
     }
     reset_address();
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn enter_eeprom() {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -161,6 +189,8 @@ fn enter_eeprom() {
         command(0x0f);
     }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn word() -> u16 {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -184,13 +214,19 @@ fn word() -> u16 {
         value
     }
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn read_id() -> u16 {
     command(0x03);
     word()
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn config() -> [u16; 8] {
     config_variant(true, true, false)
 }
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn config_variant(initial_zero: bool, following_zero: bool, extra_clock: bool) -> [u16; 8] {
     command(0x07);
     if initial_zero {
@@ -380,6 +416,8 @@ fn read_rom(out: &mut [u16; 2048]) -> bool {
     target_powered()
 }
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn rom_setup(address: u16) {
     command(0x07);
     for _ in 0..8 {
@@ -391,6 +429,8 @@ fn rom_setup(address: u16) {
     command(0x07);
 }
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn read_eeprom(out: &mut [u16; protocol::EEPROM_BYTES]) -> bool {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -417,6 +457,8 @@ fn read_eeprom(out: &mut [u16; protocol::EEPROM_BYTES]) -> bool {
     }
 }
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn read_eeprom_words(out: &mut [u16; protocol::EEPROM_BYTES]) -> bool {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -651,6 +693,8 @@ fn eeprom_job(recovery: bool, log: &mut [u16; 258], count: &mut usize) -> Result
     Ok(())
 }
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn load_trim() {
     command(0x05);
     bits(
@@ -660,6 +704,8 @@ fn load_trim() {
     command(0x01);
 }
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn advance() {
     #[cfg(feature = "eeprom-writer")]
     {
@@ -684,6 +730,8 @@ fn vendor_program_entry() {
     set_address(0);
 }
 
+#[cfg_attr(feature = "unified", link_section = ".data")]
+#[cfg_attr(feature = "unified", inline(never))]
 fn read_info(out: &mut [u16; 16]) -> bool {
     load_trim();
     command(0x0d);

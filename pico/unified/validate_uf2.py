@@ -60,13 +60,38 @@ def validate(path, sram=False):
     return count, stack, reset
 
 
+def validate_timing(path):
+    from elftools.elf.elffile import ELFFile
+    names = ("get", "set", "line", "data_input", "data_output", "quiet", "output_setup", "delay_us",
+             "bits", "command", "reset_address", "set_address", "enter", "enter_eeprom", "word",
+             "read_id", "config", "config_variant", "rom_setup", "read_info", "read_eeprom")
+    with Path(path).open("rb") as stream:
+        elf = ELFFile(stream)
+        data = elf.get_section_by_name(".data")
+        if data is None or not data["sh_flags"] & 4 or data["sh_addr"] != 0x20000000:
+            raise ValueError("timing functions do not have executable RAM section at 0x20000000")
+        symbols = {s.name: s for s in elf.get_section_by_name(".symtab").iter_symbols() if s["st_info"]["type"] == "STT_FUNC"}
+        for name in names:
+            suffix = f"{len(name)}{name}"
+            found = [s for key, s in symbols.items() if key.endswith(suffix) and "9wl2610_id" in key and not key.startswith("__Thumbv6MABSLongThunk")]
+            if not found or any(not data["sh_addr"] <= s["st_value"] < data["sh_addr"] + data["sh_size"] for s in found):
+                raise ValueError(f"timing function {name} is not resident in executable RAM")
+        if not any(s["p_type"] == "PT_LOAD" and s["p_vaddr"] == data["sh_addr"] and s["p_paddr"] >= BASE and s["p_filesz"] >= data["sh_size"] for s in elf.iter_segments()):
+            raise ValueError("executable RAM timing section lacks a flash load segment")
+    return len(names), data["sh_size"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("uf2", type=Path)
     parser.add_argument("--sram", action="store_true", help="validate public SRAM UF2 instead of Pico-flash UF2")
+    parser.add_argument("--elf", type=Path, help="verify timing functions and flash load segment in a persistent ELF")
     args = parser.parse_args()
     count, stack, reset = validate(args.uf2, args.sram)
     print(f"RP2040 {'SRAM' if args.sram else 'flash'} UF2: {count} blocks; family flag 0x{FLAGS:04X}/0x{FAMILY:08X}; stack 0x{stack:08X}; reset 0x{reset:08X}")
+    if args.elf:
+        names, size = validate_timing(args.elf)
+        print(f"RAM timing: {names} GPIO/entry/read functions in executable SRAM; {size} bytes copied from flash")
 
 
 if __name__ == "__main__":

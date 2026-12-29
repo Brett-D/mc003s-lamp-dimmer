@@ -1,6 +1,22 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=PICO_PERSISTENT_FLASH");
+    let persistent = std::env::var_os("PICO_PERSISTENT_FLASH").is_some();
+    if std::env::var_os("CARGO_FEATURE_UNIFIED").is_some() && persistent {
+        println!("cargo:rerun-if-changed=memory-flash.x");
+        println!("cargo:rustc-link-arg=-Tmemory-flash.x");
+    }
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-changed=memory-default.x");
+    println!("cargo:rerun-if-changed=memory-persistent.x");
+    let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let memory = if persistent { "memory-persistent.x" } else { "memory-default.x" };
+    std::fs::copy(manifest.join(memory), out.join("memory.x")).unwrap();
+    if std::env::var("TARGET").unwrap_or_default().starts_with("thumb") {
+        println!("cargo:rustc-link-search={}", out.display());
+    }
     if std::env::var("TARGET").unwrap_or_default().starts_with("thumb") {
         println!("cargo:rustc-link-search={}", std::env::var("CARGO_MANIFEST_DIR").unwrap());
+        println!("cargo:rustc-link-arg=-T{}", out.join("memory.x").display());
         println!("cargo:rustc-link-arg=-Tlink.x");
     }
     println!("cargo:rerun-if-changed=memory.x");

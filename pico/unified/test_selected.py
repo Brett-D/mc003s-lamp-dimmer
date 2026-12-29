@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from collect_selected_rom import Collector, DONE, TOKEN, arm_for_ready, main, ready_expected, ready_hash
+from collect_selected_rom import Collector, DONE, TOKEN, arm_for_ready, main, read_regions, ready_expected, ready_hash
 from image_validation import CONFIG, INFO, KNOWN_PRIOR_HASH, STOCK_HASH, validate, synthetic_stock
 from ram_uf2 import package, uf2_blocks
 from validate_uf2 import BASE, FAMILY, FLAGS, MAGIC0, MAGIC1, MAGIC_END, crc, validate as validate_uf2
@@ -145,6 +145,21 @@ class CollectorTests(unittest.TestCase):
             ready_hash(line, ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, STOCK_HASH))
         with self.assertRaises(ValueError):
             ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, None)
+        with self.assertRaises(ValueError):
+            ready_expected("ARM-SELECTED-ROM", self.sha, STOCK_HASH)
+        self.assertEqual(ready_expected("ARM-SELECTED-ROM", self.sha, None), self.sha)
+
+    def test_rom_hash_lines_do_not_get_parsed_as_rom_addresses(self):
+        rom, ee = {}, {}
+        read_regions("ROM HASH 0000 1234 5678", rom, ee)
+        read_regions("ROM 0000 180A 0000", rom, ee)
+        read_regions("Q EEPROM 0000 00FF 0000", rom, ee)
+        self.assertEqual(rom, {0: 0x180a, 1: 0})
+        self.assertEqual(ee, {0: 255, 1: 0})
+
+    def test_long_config_command_does_not_get_consumed_as_g(self):
+        source = (HERE / "unified.rs").read_text()
+        self.assertIn("(b == b'Q' || b == b'G') && input_len == 0", source)
 
     def test_rollback_host_dispatch_sends_arm_only_after_matching_ready(self):
         class Port:

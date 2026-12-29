@@ -27,13 +27,32 @@ def ready_expected(command, sha, selected_sha):
         if not selected_sha:
             raise ValueError("--selected-sha is required for rollback to verify the canonical UF2 READY hash")
         return selected_sha
-    return selected_sha or sha
+    if selected_sha and selected_sha.lower() != sha.lower():
+        raise ValueError("--selected-sha must not override --sha for ordinary writes")
+    return sha
 
 
 def arm_for_ready(serial, line, command, sha, selected_sha=None):
     ready_hash(line, ready_expected(command, sha, selected_sha))
     serial.write(command.encode("ascii") + b"\n")
     serial.flush()
+
+
+def read_regions(line, rom, ee):
+    if not line.startswith(("ROM ", "EEPROM ", "Q EEPROM ")):
+        return
+    parts = line.split()
+    if parts[:2] == ["ROM", "HASH"]:
+        return
+    if line.startswith("Q EEPROM "):
+        key = "eeprom"; offset = int(parts[2], 16); vals = [int(v, 16) for v in parts[3:]]
+    else:
+        key = "rom" if parts[0] == "ROM" else "eeprom"; offset = int(parts[1], 16); vals = [int(v, 16) for v in parts[2:]]
+    target = rom if key == "rom" else ee
+    for i,v in enumerate(vals):
+        if v > (0x3fff if key == "rom" else 0xff): raise ValueError("invalid 14-bit ROM or 8-bit EEPROM data")
+        if offset+i in target and target[offset+i] != v: raise ValueError("repeated address differs")
+        target[offset+i] = v
 
 
 class Collector:
@@ -231,7 +250,7 @@ def main():
                     log.write(line + "\n")
             if args.write and not sent:
                 if line.startswith("READY - selected ROM writer SHA256 "):
-                    ready_hash(line, ready_expected(args.command, args.sha, args.selected_sha))
+                    ready_hash(line, ready_expected("ARM-SELECTED-ROM", args.sha, args.selected_sha))
                     serial.write(TOKEN)
                     serial.flush()
                     sent = True
@@ -251,17 +270,7 @@ def main():
                     continue
                 if line.startswith("STOP"):
                     raise ValueError(line)
-                if line.startswith(("ROM ", "EEPROM ", "Q EEPROM ")):
-                    parts = line.split()
-                    if line.startswith("Q EEPROM "):
-                        key = "eeprom"; offset = int(parts[2], 16); vals = [int(v, 16) for v in parts[3:]]
-                    else:
-                        key = "rom" if parts[0] == "ROM" else "eeprom"; offset = int(parts[1], 16); vals = [int(v, 16) for v in parts[2:]]
-                    target = rom if key == "rom" else ee
-                    for i,v in enumerate(vals):
-                        if v > (0x3fff if key == "rom" else 0xff): raise ValueError("invalid 14-bit ROM or 8-bit EEPROM data")
-                        if offset+i in target and target[offset+i] != v: raise ValueError("repeated address differs")
-                        target[offset+i] = v
+                read_regions(line, rom, ee)
                 if line.startswith("DONE") or (line.startswith("RAIL MV ") and (args.read == "S" or args.status)):
                     if args.rom_out and len(rom) == 2048 and set(rom) == set(range(2048)):
                         args.rom_out.write_bytes(struct.pack("<2048H", *(rom[i] for i in range(2048))))

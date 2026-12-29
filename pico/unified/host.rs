@@ -269,4 +269,11 @@ mod tests {
         assert_eq!(operations::decode(b"ARM-SELECTED-ROM"), None);
         assert_eq!(operations::decode(b"ARM-STOCK-ROLLBACK"), Some(operations::Token::Stock));
     }
+    #[test] fn embedded_candidate_is_a_trusted_rollback_source() {
+        let stock = stock();
+        let current = candidate();
+        let hash = image::hash(&current);
+        assert_eq!(job::classify(&current, &stock, &stock, None), 4);
+        assert_eq!(job::classify(&current, &stock, &stock, Some(&hash)), 5);
+    }
 }
