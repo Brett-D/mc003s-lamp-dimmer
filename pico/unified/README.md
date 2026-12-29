@@ -24,6 +24,7 @@ Set `SELECTED_SOURCE` to the external image and `SELECTED_SHA` to its exact 64-d
 
 ```text
 python pico/unified/ram_uf2.py <PRIVATE_OUTPUT_UF2> pico/unified/target/thumbv6m-none-eabi/release/wl2610-id
+python pico/unified/validate_uf2.py --sram <PRIVATE_OUTPUT_UF2>
 ```
 
 Wait for `READY`; it reports the embedded selected-image SHA-256 and firmware source hash. The host checks the hash before arming. The firmware and host use USB VID/PID `1209:0001`, serial `J2ID01`. Do not assume the generic older host or a different UF2 is interchangeable with this one.

@@ -30,6 +30,12 @@ def ready_expected(command, sha, selected_sha):
     return selected_sha or sha
 
 
+def arm_for_ready(serial, line, command, sha, selected_sha=None):
+    ready_hash(line, ready_expected(command, sha, selected_sha))
+    serial.write(command.encode("ascii") + b"\n")
+    serial.flush()
+
+
 class Collector:
     def __init__(self, selected, sha, from_sha=None, stock_sha=None):
         self.selected = selected
@@ -238,9 +244,7 @@ def main():
             if args.read or args.status or args.command:
                 if args.command and args.command.startswith("ARM-") and not sent:
                     if line.startswith("READY"):
-                        ready_hash(line, ready_expected(args.command, args.sha, args.selected_sha))
-                        serial.write(args.command.encode("ascii") + b"\n")
-                        serial.flush()
+                        arm_for_ready(serial, line, args.command, args.sha, args.selected_sha)
                         sent = True
                     elif line.startswith("STOP"):
                         raise ValueError(line)

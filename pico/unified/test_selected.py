@@ -3,10 +3,12 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
-from collect_selected_rom import Collector, DONE, TOKEN, ready_expected, ready_hash
+from collect_selected_rom import Collector, DONE, TOKEN, arm_for_ready, main, ready_expected, ready_hash
 from image_validation import CONFIG, INFO, KNOWN_PRIOR_HASH, STOCK_HASH, validate, synthetic_stock
 from ram_uf2 import package, uf2_blocks
+from validate_uf2 import BASE, FAMILY, FLAGS, MAGIC0, MAGIC1, MAGIC_END, crc, validate as validate_uf2
 
 HERE = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
@@ -143,6 +145,52 @@ class CollectorTests(unittest.TestCase):
             ready_hash(line, ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, STOCK_HASH))
         with self.assertRaises(ValueError):
             ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, None)
+
+    def test_rollback_host_dispatch_sends_arm_only_after_matching_ready(self):
+        class Port:
+            device = "FAKE"
+            vid = 0x1209
+            pid = 1
+            serial_number = "J2ID01"
+        class Serial:
+            def __init__(self, sha):
+                self.lines = [f"READY - selected ROM writer SHA256 {sha} ARM-SELECTED-ROM only".encode(), b"DONE - explicit operation complete"]
+                self.writes = []
+            def reset_input_buffer(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def readline(self): return self.lines.pop(0)
+            def write(self, value): self.writes.append(value)
+            def flush(self): pass
+        serial = Serial(self.sha)
+        with tempfile.TemporaryDirectory() as tmp:
+            ee = Path(tmp) / "eeprom.bin"
+            ee.write_bytes(b"\xff" * 128)
+            argv = ["collector", "--command", "ARM-STOCK-ROLLBACK", "--source", str(STOCK), "--sha", STOCK_HASH, "--selected-sha", self.sha, "--eeprom", str(ee)]
+            with mock.patch("sys.argv", argv), mock.patch("serial.Serial", return_value=serial), mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), mock.patch("builtins.print"):
+                main()
+        self.assertEqual(serial.writes, [b"ARM-STOCK-ROLLBACK\n"])
+        serial = Serial(STOCK_HASH)
+        with self.assertRaises(ValueError):
+            arm_for_ready(serial, f"READY - selected ROM writer SHA256 {STOCK_HASH} ARM-SELECTED-ROM only", "ARM-STOCK-ROLLBACK", STOCK_HASH, self.sha)
+        self.assertEqual(serial.writes, [])
+
+    def test_flash_validator_rejects_missing_rp2040_family_flag(self):
+        def block(index, flags):
+            data = bytearray(256)
+            if index == 0:
+                data[0] = 1
+                struct.pack_into("<I", data, 252, crc(data[:252]))
+            elif index == 1:
+                struct.pack_into("<II", data, 0, 0x20042000, 0x100001C1)
+            return struct.pack("<8I", MAGIC0, MAGIC1, flags, BASE + index * 256, 256, index, 2, FAMILY) + data + bytes(220) + struct.pack("<I", MAGIC_END)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "flash.uf2"
+            path.write_bytes(block(0, FLAGS) + block(1, FLAGS))
+            self.assertEqual(validate_uf2(path), (2, 0x20042000, 0x100001C1))
+            path.write_bytes(block(0, 0) + block(1, 0))
+            with self.assertRaisesRegex(ValueError, "family flag"):
+                validate_uf2(path)
 
     def test_flash_and_sram_blocks_both_set_family_id_present(self):
         for base in (0x10000000, 0x20000000):
