@@ -4,6 +4,8 @@ This is a generic Raspberry Pi Pico W programmer for the WL2610G-compatible rece
 
 Agents: use the [Pico programming runbook](AGENTS.md) for the operational checklist, legacy `S`/`G` diagnostic pitfalls, and explicit abort and rollback rules. The [root agent instructions](../AGENTS.md) link here as well.
 
+The [feature checklist](AGENTS.md#feature-checklist) distinguishes implemented public operations from missing standalone host commands. It covers ID/config/info/trim, explicit ROM addressing, full images and ROM-only boundaries, EEPROM read/write/verify, raw backups, erase modes and stock rollback.
+
 > [!CAUTION]
 > Mains and USB must never coexist. The low-voltage side may not be isolated. Disconnect mains, let stored energy discharge safely, and isolate the receiver logic board from the mains stage before connecting a Pico, computer or analyzer. Do not probe energized mains. Verify header orientation and continuity on each board. Do not connect target power and Pico 3V3 OUT together. An incorrect pulse or image can permanently damage the chip.
 

@@ -2,6 +2,17 @@
 
 This is the public-safe operational checklist for the examined lamp receiver, a WL2610G-compatible target reporting family ID `3F1A`. [Pico guide](README.md) · [Current J1 wiring diagram](images/pico-w-j1-current-power.svg) · [Historical J2 photo](images/Pico-W-J2-wiring.png) · [Repository instructions](../AGENTS.md). The current diagram is for receiver J1; the historical photo is for rotary-remote J2. Its `J2-4 leave open` note is **not** current receiver power wiring.
 
+## Feature checklist
+
+| Feature | Public coverage / boundary |
+| --- | --- |
+| ID, config, info, trim | Read ID/config/info; config-derived trim can be supplied explicitly for recovery |
+| Explicit ROM addressing | Protocol has `0B` plus an 11-bit address and full ROM reads select every address; a standalone host address-read command is not currently exposed |
+| ROM image / ROM-only writing | Full selected-image `restore` and expected SHA exist; there is no strict ROM-only host operation that preserves config/info without writes |
+| EEPROM | Raw 128-byte read and write/verify operations exist; keep all data private and do not shift offsets |
+| Backup / rollback | Complete ID/config/info/ROM/EEPROM backup and stock rollback are documented; a ROM-only backup is incomplete |
+| Erase | Config/info page, ROM and EEPROM have distinct operations; stop after mismatch and do not auto-retry |
+
 ## 1. Decide what is being programmed
 
 | Operation | Changes | What it does not do |
