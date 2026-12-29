@@ -276,4 +276,14 @@ mod tests {
         assert_eq!(job::classify(&current, &stock, &stock, None), 4);
         assert_eq!(job::classify(&current, &stock, &stock, Some(&hash)), 5);
     }
+    #[test] fn decoder_handles_config_g_and_full_lines() {
+        let mut d = operations::Decoder::new();
+        for b in b"CONFIG-READ" { assert!(d.feed(*b).is_none()); }
+        assert_eq!(d.feed(b'\n'), Some(Ok(operations::Command { mode: operations::Mode::C, address: 0, word: 0 })));
+        assert_eq!(d.feed(b'\r'), None);
+        for b in b"ADDR 0123" { assert!(d.feed(*b).is_none()); }
+        assert_eq!(d.feed(b'\n'), Some(Ok(operations::Command { mode: operations::Mode::Addr, address: 0x123, word: 0 })));
+        for _ in 0..65 { assert!(d.feed(b'X').is_none()); }
+        assert_eq!(d.feed(b'\n'), Some(Err("STOP - command too long")));
+    }
 }

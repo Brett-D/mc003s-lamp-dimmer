@@ -1,18 +1,16 @@
 use super::{delay_us, discharge, image, job, operations, output_setup, power_mv, power_off, power_on, protocol, read_id, reset_address, sequence, target_powered, Out, Target};
 use usb_device::prelude::*;
 use usbd_serial::SerialPort;
+use operations::{Decoder, Mode};
 
 #[cfg(feature = "unified")]
 #[link_section = ".boot2"]
 #[used]
 static BOOT2: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode { Idle, Q, G, I, C, L, E, R, W, Stock, A, Addr, Word, EWrite, EErase, CErase, RErase, IWrite, CWrite }
-
 fn reset() {
-    power_off();
-    delay_us(10_000);
+    super::quiet();
+    super::end_power();
 }
 
 fn phase<T>(flash: bool, f: impl FnOnce() -> Result<T, &'static str>) -> Result<T, &'static str> {
@@ -50,7 +48,7 @@ fn trim_address() {
     sequence::Pins::set_address(&mut Target, 0);
 }
 
-fn cfg() -> [u16; 8] { reset_address(); super::config() }
+fn cfg() -> [u16; 8] { super::config() }
 
 fn info() -> Result<[u16; 16], &'static str> {
     let mut value = [0; 16];
@@ -212,7 +210,7 @@ fn ready(out: &mut Out) {
         out.data[n + 1] = b"0123456789abcdef"[usize::from(b & 15)];
         n += 2;
     }
-    let suffix = b" ARM-SELECTED-ROM; explicit modes; UNIFIED v1.0.0; FW ";
+    let suffix = b" UNIFIED v1.0.1; FW ";
     out.data[n..n + suffix.len()].copy_from_slice(suffix);
     n += suffix.len();
     for b in protocol::FIRMWARE_HASH {
@@ -232,10 +230,10 @@ fn report(out: &mut Out, mode: Mode, cfg_raw: &[u16; 8], cfg_trim: &[u16; 8], in
         if *stage == 0 { out.words(if mode == Mode::Q { b"Q ID " } else { b"ID " }, None, &[id, valid[0]]); *stage += 1; return true; }
     }
     if mode == Mode::Q || mode == Mode::C {
-        if *stage == 1 || (mode == Mode::C && *stage == 0) {
+        if *stage == usize::from(mode == Mode::Q) {
             out.words(if mode == Mode::Q { b"Q CFG RAW " } else { b"CFG RAW " }, None, cfg_raw); *stage += 1; return true;
         }
-        if *stage == 2 || (mode == Mode::C && *stage == 1) {
+        if *stage == 1 + usize::from(mode == Mode::Q) {
             out.words(if mode == Mode::Q { b"Q CFG TRIM " } else { b"CFG TRIM " }, None, cfg_trim); *stage += 1; return true;
         }
     }
@@ -271,7 +269,7 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
     let mut out = Out::new();
     let mut writer = job::State::new();
     let mut mode = Mode::Idle;
-    let mut parser = protocol::FlashArmParser::new();
+    let mut parser = Decoder::new();
     let mut selected = [0; 2048];
     let mut scratch = [0; 2048];
     let mut rom_data = [0; 2048];
@@ -291,77 +289,50 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
     let mut busy = false;
     let mut write_error = None::<&'static str>;
     let mut last = super::get(0x4005400c);
-    let mut input = [0u8; 64];
-    let mut input_len = 0usize;
     let mut address = 0u16;
     let mut word = 0u16;
     reset();
     loop {
         usb.poll(&mut [serial]);
         let now = super::get(0x4005400c);
-        if serial.dtr() {
+        if !serial.dtr() {
+            parser.reset();
+            if busy { busy = false; mode = Mode::Idle; out.len = 0; }
+        } else {
             let mut req = [0; 8];
             if let Ok(n) = serial.read(&mut req) {
                 for &b in &req[..n] {
-                    if b == b'X' && !busy {
-                        reset(); mode = Mode::Idle; stage = 0; idx = 0; diag = 0; out.len = 0; out.text(b"RESET - ready; no automatic retry\r\n"); continue;
+                    let Some(frame) = parser.feed(b) else { continue };
+                    if busy { continue; }
+                    let cmd = match frame { Ok(cmd) => cmd, Err(msg) => { if mode == Mode::Idle { out.error(msg); } break; } };
+                    if cmd.mode == Mode::Reset {
+                        reset(); mode = Mode::Idle; stage = 0; idx = 0; diag = 0; out.text(b"RESET - ready; no automatic retry\r\n"); break;
                     }
-                    if b == b'S' && input_len == 0 { out.words(b"RAIL MV ", None, &[power_mv(), u16::from(target_powered()), u16::from(busy)]); continue; }
-                    if mode == Mode::Idle && !busy {
-                        if let Some(command) = parser.feed(b) {
-                            if command == protocol::FlashArmCommand::Selected {
-                                mode = Mode::W; busy = true; stage = 0; idx = 0; diag = 0; input_len = 0; out.len = 0; out.text(b"ARMED - flash writer typed command accepted\r\n");
-                            }
-                            continue;
-                        }
-                        if b == b'\r' || b == b'\n' || ((b == b'Q' || b == b'G') && input_len == 0) {
-                            if b == b'Q' || b == b'G' { input[0] = b; input_len = 1; }
-                            if input_len == 0 { continue; }
-                            let mut fields = input[..input_len].split(|&v| v == b' ');
-                            let cmd = fields.next().unwrap_or_default();
-                            let arg = fields.next().unwrap_or_default();
-                            let value = fields.next().unwrap_or_default();
-                            let chosen = match cmd {
-                                b"I" => Some(Mode::I), b"C" => Some(Mode::C), b"L" => Some(Mode::L), b"E" => Some(Mode::E), b"R" => Some(Mode::R),
-                                b"Q" => Some(Mode::Q), b"G" => Some(Mode::G), b"ADDR" => Some(Mode::Addr), b"ROM-READ" => Some(Mode::A),
-                                b"ARM-ROM-WORD" => Some(Mode::Word), b"CONFIG-READ" => Some(Mode::C), b"INFO-READ" => Some(Mode::L), b"EEPROM-READ" => Some(Mode::E),
-                                b"ARM-EEPROM-WRITE" => Some(Mode::EWrite), b"ARM-EEPROM-ERASE" => Some(Mode::EErase), b"ARM-CONFIG-ERASE" => Some(Mode::CErase),
-                                b"ARM-ROM-ERASE" => Some(Mode::RErase), b"ARM-INFO-WRITE" => Some(Mode::IWrite), b"ARM-CONFIG-WRITE" => Some(Mode::CWrite),
-                                b"ARM-STOCK-ROLLBACK" => Some(Mode::Stock), _ => None,
-                            };
-                            if let Some(chosen) = chosen {
-                                if matches!(chosen, Mode::Addr | Mode::A | Mode::Word) {
-                                    if let Some(v) = operations::hex(arg) { address = v; } else { out.text(b"STOP - missing or invalid address\r\n"); input_len = 0; continue; }
-                                    if address > 0x7ff { out.text(b"STOP - ROM address exceeds 07FF\r\n"); input_len = 0; continue; }
-                                }
-                                if chosen == Mode::Word {
-                                    if let Some(v) = operations::hex(value) { word = v; } else { out.text(b"STOP - missing or invalid 14-bit word\r\n"); input_len = 0; continue; }
-                                    if word > 0x3fff { out.text(b"STOP - ROM word exceeds 14 bits\r\n"); input_len = 0; continue; }
-                                }
-                                mode = chosen; busy = true; stage = 0; idx = 0; diag = 0; rail_idx = 0; rails = [0; 12]; read_error = None; out.len = 0;
-                            } else if cmd != b"ARM-SELECTED-ROM" { out.text(b"STOP - unknown command\r\n"); }
-                            input_len = 0;
-                        } else if input_len < input.len() { input[input_len] = b; input_len += 1; } else { input_len = 0; out.text(b"STOP - command too long\r\n"); }
+                    if mode != Mode::Idle { continue; }
+                    if cmd.mode == Mode::Status {
+                        let mv = power_mv(); out.words(b"RAIL MV ", None, &[mv, u16::from(protocol::rail_on(mv)), 0]); break;
                     }
+                    mode = cmd.mode; address = cmd.address; word = cmd.word; busy = true;
+                    stage = 0; idx = 0; diag = 0; rail_idx = 0; rails = [0; 12]; read_error = None;
+                    if matches!(mode, Mode::W | Mode::Stock) { out.text(b"ARMED - flash writer typed command accepted\r\n"); }
+                    break;
                 }
             }
         }
         if mode == Mode::Idle && now.wrapping_sub(last) >= 200_000 && serial.dtr() && out.len == 0 { last = now; ready(&mut out); }
         if mode != Mode::Idle && busy && out.len == 0 {
+            let _release = operations::ReleasePower(super::end_power);
             if mode == Mode::W || mode == Mode::Stock {
                 writer = job::State::new();
                 if mode == Mode::Stock {
-                    writer.rom_valid = true;
-                    write_error = super::flash::run_stock(&mut selected, &mut scratch, &mut writer).err();
+                    write_error = super::flash::run_stock(&mut scratch, &mut writer).err();
                 } else {
                     writer.rom_valid = super::flash::load_image(&mut selected);
                     write_error = super::flash::run(&mut selected, &mut scratch, &mut writer).err();
                 }
-                power_off(); busy = false; stage = 0; idx = 0; diag = 0;
             } else if matches!(mode, Mode::A | Mode::Addr | Mode::Word | Mode::EWrite | Mode::EErase | Mode::CErase | Mode::RErase | Mode::IWrite | Mode::CWrite) {
                 writer = job::State::new();
                 write_error = op(mode, address, word, &mut writer).err();
-                power_off(); busy = false; stage = 0; idx = 0; diag = 0;
             } else {
                 let result = (|| -> Result<(), &'static str> {
                     if mode == Mode::Q {
@@ -416,12 +387,9 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
                     } else if mode == Mode::R { reader_phase(0, true, &mut rails, || reader_rom(&mut rom_data))?; }
                     Ok(())
                 })();
-                busy = false; stage = 0; idx = 0;
-                if let Err(msg) = result {
-                    if mode == Mode::Q { read_error = Some(msg); }
-                    else { out.error(msg); mode = Mode::Idle; continue; }
-                }
+                read_error = result.err();
             }
+            busy = false; stage = 0; idx = 0; diag = 0;
         }
         if (mode == Mode::W || mode == Mode::Stock) && !busy && out.len == 0 {
             if stage == 0 { out.words(b"FLASH STEP ", None, &[writer.step as u16]); stage = 1; }
@@ -448,7 +416,7 @@ pub fn run<'a>(usb: &mut UsbDevice<'a, rp2040_hal::usb::UsbBus>, serial: &mut Se
                 if out.len > 0 { if let Ok(n) = serial.write(&out.data[out.pos..out.len]) { out.pos += n; if out.pos == out.len { out.len = 0; out.pos = 0; } } }
                 continue;
             }
-            if mode == Mode::Q && rail_idx == 4 {
+            if rail_idx == match mode { Mode::Q => 4, Mode::C | Mode::G => 2, Mode::I | Mode::L | Mode::E | Mode::R => 1, _ => usize::MAX } {
                 if let Some(msg) = read_error { out.error(msg); mode = Mode::Idle; rail_idx += 1; continue; }
             }
             if !report(&mut out, mode, &cfg_raw, &cfg_trim, &info_data, &eeprom_data, chip, &valid, backup, &rom_data, &mut stage, &mut idx) {

@@ -2,6 +2,7 @@ import argparse
 from collections import defaultdict
 import hashlib
 from pathlib import Path
+import re
 import struct
 import sys
 import time
@@ -17,6 +18,9 @@ def ready_hash(line, expected):
     parts = line.split()
     if len(parts) < 7 or len(parts[6]) != 64 or any(c not in "0123456789abcdefABCDEF" for c in parts[6]):
         raise ValueError("invalid loaded UF2 hash; ARM not sent")
+    if len(parts) >= 11 and parts[7:10] == ["UNIFIED", "v1.0.1;", "FW"]:
+        if not re.fullmatch(r"[0-9a-fA-F]{64};", parts[10]):
+            raise ValueError("invalid unified firmware fingerprint")
     if parts[6].lower() != expected.lower():
         raise ValueError("loaded UF2 selected hash differs from --sha; ARM not sent")
     return parts[6].lower()
@@ -27,8 +31,8 @@ def ready_expected(command, sha, selected_sha):
         if not selected_sha:
             raise ValueError("--selected-sha is required for rollback to verify the canonical UF2 READY hash")
         return selected_sha
-    if selected_sha and selected_sha.lower() != sha.lower():
-        raise ValueError("--selected-sha must not override --sha for ordinary writes")
+    if selected_sha is not None:
+        raise ValueError("--selected-sha is only valid for stock rollback")
     return sha
 
 
@@ -53,6 +57,59 @@ def read_regions(line, rom, ee):
         if v > (0x3fff if key == "rom" else 0xff): raise ValueError("invalid 14-bit ROM or 8-bit EEPROM data")
         if offset+i in target and target[offset+i] != v: raise ValueError("repeated address differs")
         target[offset+i] = v
+
+
+class Capture:
+    def __init__(self):
+        self.rom = {}; self.digest = {}; self.eeprom = {}; self.fields = {}; self.invalid = False
+
+    def feed(self, line):
+        parts = line.split()
+        if line.startswith("ROM HASH "):
+            if len(parts) != 5 or not all(re.fullmatch(r"[0-9a-fA-F]{4}", x) for x in parts[2:]):
+                raise ValueError("malformed ROM hash")
+            index = int(parts[2], 16)
+            if index >= 8 or index in self.digest: raise ValueError("duplicate or out-of-range ROM hash index")
+            self.digest[index] = bytes.fromhex(parts[3] + parts[4])
+        elif line.startswith(("ROM ", "EEPROM ", "Q EEPROM ")):
+            is_rom = parts[0] == "ROM"
+            target, size, limit = (self.rom, 2048, 0x3fff) if is_rom else (self.eeprom, 128, 0xff)
+            data = parts[2:] if parts[0] == "Q" else parts[1:]
+            if len(data) < 2: raise ValueError("empty read data")
+            start = int(data[0], 16)
+            for index, text in enumerate(data[1:], start):
+                value = int(text, 16)
+                if not 0 <= index < size or index in target or not 0 <= value <= limit: self.invalid = True
+                else: target[index] = value
+        else:
+            for prefix in ("ID ", "Q ID ", "Q VALID ", "CFG RAW ", "CFG TRIM ", "INFO 0068 ", "INFO 0070 "):
+                if line.startswith(prefix):
+                    if prefix in self.fields: raise ValueError("repeated read diagnostics")
+                    self.fields[prefix] = tuple(int(w, 16) for w in line[len(prefix):].split())
+                    break
+
+    def finish(self, mode, rom_out=None, eeprom_out=None):
+        if self.invalid: raise ValueError("invalid or duplicate ROM/EEPROM data")
+        if mode in ("I", "Q") and self.fields.get("Q ID " if mode == "Q" else "ID ") != (0x3F1A, 1):
+            raise ValueError("missing or invalid receiver ID")
+        if mode == "Q" and self.fields.get("Q VALID ") != (1, 1, 1, 1): raise ValueError("quick read validation failed")
+        if mode in ("C", "CONFIG-READ"):
+            alternate = list(CONFIG); alternate[1] ^= 1
+            if any(self.fields.get(k) not in (CONFIG, tuple(alternate)) for k in ("CFG RAW ", "CFG TRIM ")):
+                raise ValueError("missing or invalid receiver config")
+        if mode in ("L", "INFO-READ") and self.fields.get("INFO 0068 ", ()) + self.fields.get("INFO 0070 ", ()) != INFO:
+            raise ValueError("missing or invalid info/trim row")
+        if mode in ("R", "G") or rom_out:
+            if len(self.rom) != 2048 or len(self.digest) != 8: raise ValueError("incomplete ROM or ROM hash")
+            raw = struct.pack("<2048H", *(self.rom[i] for i in range(2048)))
+            if hashlib.sha256(raw).digest() != b"".join(self.digest[i] for i in range(8)): raise ValueError("ROM readback hash mismatch")
+            if all(v == 0x3fff for v in self.rom.values()): raise ValueError("all-high ROM read; no valid receiver response")
+        if mode in ("Q", "E", "EEPROM-READ") or eeprom_out:
+            if len(self.eeprom) != 128: raise ValueError("incomplete EEPROM")
+        if rom_out:
+            with rom_out.open("xb") as output: output.write(raw)
+        if eeprom_out:
+            with eeprom_out.open("xb") as output: output.write(bytes(self.eeprom[i] for i in range(128)))
 
 
 class Collector:
@@ -202,6 +259,8 @@ def main():
         p.error("--stock external backup is required before ARM for full-image writes")
     if args.command == "ARM-STOCK-ROLLBACK" and not args.selected_sha:
         p.error("--selected-sha is required for rollback to verify the canonical UF2 READY hash")
+    if args.command != "ARM-STOCK-ROLLBACK" and args.selected_sha is not None:
+        p.error("--selected-sha is only valid for stock rollback")
     if args.selected_sha:
         hash_pin(args.selected_sha)
     if args.command and not (args.command.startswith("ARM-") or args.command.startswith(("ADDR ", "ROM-READ", "CONFIG-READ", "INFO-READ", "EEPROM-READ"))):
@@ -233,6 +292,7 @@ def main():
     sent = False
     rom = {}
     ee = {}
+    capture = Capture()
     with Serial(ports[0].device, 115200, timeout=2) as serial:
         serial.reset_input_buffer()
         if args.read or args.status or (args.command and not args.command.startswith("ARM-")):
@@ -270,8 +330,12 @@ def main():
                     continue
                 if line.startswith("STOP"):
                     raise ValueError(line)
+                if not (args.command and args.command.startswith("ARM-")):
+                    capture.feed(line)
                 read_regions(line, rom, ee)
                 if line.startswith("DONE") or (line.startswith("RAIL MV ") and (args.read == "S" or args.status)):
+                    if not (args.command and args.command.startswith("ARM-")):
+                        capture.finish(args.command or args.read or "S", args.rom_out, args.eeprom_out)
                     if args.rom_out and len(rom) == 2048 and set(rom) == set(range(2048)):
                         args.rom_out.write_bytes(struct.pack("<2048H", *(rom[i] for i in range(2048))))
                     if args.eeprom_out and len(ee) == 128 and set(ee) == set(range(128)):

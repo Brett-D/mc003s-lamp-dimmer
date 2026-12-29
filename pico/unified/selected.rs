@@ -130,8 +130,8 @@ pub fn run(rom: &mut [u16; 2048], scratch: &mut [u16; 2048], s: &mut State) -> R
     job::run(&mut Real, &stock, rom, &protocol::SELECTED_HASH, protocol::FROM_HASH.as_ref(), scratch, s)
 }
 
-pub fn run_stock(rom: &mut [u16; 2048], scratch: &mut [u16; 2048], s: &mut State) -> Result<(), &'static str> {
+pub fn run_stock(scratch: &mut [u16; 2048], s: &mut State) -> Result<(), &'static str> {
     let stock = image::stock()?;
-    *rom = stock;
-    job::run(&mut Real, &stock, rom, &protocol::ROM_HASH, Some(&protocol::SELECTED_HASH), scratch, s)
+    s.rom_valid = true;
+    job::run(&mut Real, &stock, &stock, &protocol::ROM_HASH, Some(&protocol::SELECTED_HASH), scratch, s)
 }

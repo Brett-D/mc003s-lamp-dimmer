@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from collect_selected_rom import Collector, DONE, TOKEN, arm_for_ready, main, read_regions, ready_expected, ready_hash
+from collect_selected_rom import Capture, Collector, DONE, TOKEN, arm_for_ready, main, read_regions, ready_expected, ready_hash
 from image_validation import CONFIG, INFO, KNOWN_PRIOR_HASH, STOCK_HASH, validate, synthetic_stock
 from ram_uf2 import package, uf2_blocks
 from validate_uf2 import BASE, FAMILY, FLAGS, MAGIC0, MAGIC1, MAGIC_END, crc, validate as validate_uf2
@@ -157,9 +157,28 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(rom, {0: 0x180a, 1: 0})
         self.assertEqual(ee, {0: 255, 1: 0})
 
+    def test_indexed_rom_hash_complete_and_all_high_rejected(self):
+        digest = hashlib.sha256(bytes(4096)).digest()
+        def lines(values):
+            for i in range(0, 2048, 32):
+                yield "ROM " + f"{i:04X} " + " ".join(f"{w:04X}" for w in values[i:i+32])
+            for i in range(8):
+                yield f"ROM HASH {i:04X} {digest[i*4:i*4+4].hex()[:4]} {digest[i*4:i*4+4].hex()[4:]}"
+        c = Capture()
+        for line in lines([0] * 2048): c.feed(line)
+        c.finish("R")
+        c = Capture()
+        for line in list(lines([0] * 2048))[:-1]: c.feed(line)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            c.finish("R")
+        c = Capture()
+        for line in lines([0x3fff] * 2048): c.feed(line)
+        with self.assertRaises(ValueError):
+            c.finish("R")
+
     def test_long_config_command_does_not_get_consumed_as_g(self):
         source = (HERE / "unified.rs").read_text()
-        self.assertIn("(b == b'Q' || b == b'G') && input_len == 0", source)
+        self.assertIn("Decoder::new()", source)
 
     def test_rollback_host_dispatch_sends_arm_only_after_matching_ready(self):
         class Port:
