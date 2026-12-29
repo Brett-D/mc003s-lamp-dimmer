@@ -46,7 +46,7 @@ python pico/unified/collect_selected_rom.py --write --source <PRIVATE_SELECTED_I
 python pico/unified/collect_selected_rom.py --command "ARM-STOCK-ROLLBACK" --source <PRIVATE_STOCK_BACKUP> --sha <EXACT_STOCK_SHA256> --selected-sha <EXACT_LOADED_SELECTED_SHA256> --eeprom <PRIVATE_EEPROM_BACKUP>
 ```
 
-Read-only tokens: `S` rail (hex mV), `Q` quick ID/config/info/EEPROM, `G` 20 cycles plus full ROM, `I` ID, `C` config, `L` info, `E` EEPROM, `R` full ROM and `X` reset. `ADDR hhhh` selects an explicit 11-bit word address; `ROM-READ hhhh` reads a 14-bit word at that address. `CONFIG-READ`, `INFO-READ` and `EEPROM-READ` are explicit aliases. No write token is sent by read/status commands.
+Read-only tokens: `S` rail (hex mV), `Q` quick ID/config/info/EEPROM, `G` 20 cycles plus full ROM, `I` ID, `C` config, `L` info, `E` EEPROM, `R` full ROM and `X` reset. `ADDR hhhh` selects an explicit 11-bit word address; `ROM-READ hhhh` reads a 14-bit word at that address. `CONFIG-READ`, `INFO-READ` and `EEPROM-READ` are explicit aliases. No write token is sent by read/status commands. The host waits for complete, verified job evidence after rollback and never overwrites an existing capture file.
 
 `Q RAIL <index> <before> <on> <after>` reports each read power session in hex mV, including failed sessions when available (`FFFF` means no value). The quick path combines ID/config in its first session and emits `Q BACKUP` separately from EEPROM format validity. Other read modes emit `READ RAIL` with the same fields. The reader accepts config word 1 bit 0 either set or clear; destructive preflight still requires exact config. This is a diagnostic tolerance, not permission to write.
 

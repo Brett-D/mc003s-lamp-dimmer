@@ -10,6 +10,7 @@ import time
 from image_validation import CONFIG, EEPROM_HASH, INFO, eeprom, hash_pin, validate
 
 TOKEN = b"ARM-SELECTED-ROM"
+ROLLBACK = "ARM-STOCK-ROLLBACK"
 DONE = "DONE - selected ROM verified; config/info/EEPROM unchanged"
 
 def ready_hash(line, expected):
@@ -37,8 +38,9 @@ def ready_expected(command, sha, selected_sha):
 
 
 def arm_for_ready(serial, line, command, sha, selected_sha=None):
-    ready_hash(line, ready_expected(command, sha, selected_sha))
-    serial.write(command.encode("ascii") + b"\n")
+    token = command.decode("ascii") if isinstance(command, bytes) else command
+    ready_hash(line, ready_expected(token, sha, selected_sha))
+    serial.write((command if isinstance(command, bytes) else command.encode("ascii")) + b"\n")
     serial.flush()
 
 
@@ -113,11 +115,12 @@ class Capture:
 
 
 class Collector:
-    def __init__(self, selected, sha, from_sha=None, stock_sha=None):
+    def __init__(self, selected, sha, from_sha=None, stock_sha=None, rollback_source=None):
         self.selected = selected
         self.sha = sha.lower()
         self.from_sha = hash_pin(from_sha) if from_sha else None
         self.stock_sha = hash_pin(stock_sha) if stock_sha else None
+        self.rollback_source = hash_pin(rollback_source) if rollback_source else None
         self.events = defaultdict(list)
         self.pulses = set()
         self.step = None
@@ -187,7 +190,7 @@ class Collector:
             raise ValueError("preflight selected ROM hash mismatch")
         if kinds[0] == 3 and self.rom_hash(0x10) != self.stock_sha:
             raise ValueError("preflight stock ROM hash mismatch")
-        if kinds[0] == 5 and self.rom_hash(0x10) != self.from_sha:
+        if kinds[0] == 5 and self.rom_hash(0x10) not in (self.from_sha, self.rollback_source):
             raise ValueError("preflight known-prior ROM hash mismatch")
         if kinds[0] == 1 and self.rom_hash(0x10) != hashlib.sha256(bytes(4096)).hexdigest():
             raise ValueError("preflight blank ROM hash mismatch")
@@ -238,7 +241,7 @@ def main():
     mode.add_argument("--validate", action="store_true", help="offline validation only; no serial access")
     mode.add_argument("--listen", action="store_true", help="listen without sending ARM")
     mode.add_argument("--write", action="store_true", help="send the explicit ARM token to the Pico")
-    mode.add_argument("--read", choices=["S", "Q", "G", "I", "C", "L", "E", "R"], help="read/status without ARM")
+    mode.add_argument("--read", choices=["S", "Q", "G", "I", "C", "L", "E", "R", "X"], help="read/status/reset without ARM")
     mode.add_argument("--status", action="store_true", help="alias for --read S")
     mode.add_argument("--command", help="explicit operation: ADDR 0123, ROM-READ 0123, ARM-ROM-WORD 0123 001A, etc.")
     p.add_argument("--source", type=Path)
@@ -252,15 +255,23 @@ def main():
     p.add_argument("--eeprom-out", type=Path)
     p.add_argument("--seconds", type=int, default=240)
     args = p.parse_args()
-    if args.write or args.validate or (args.command and args.command.startswith("ARM-")):
+    cmd = args.command or args.read or ("S" if args.status else None)
+    rollback = cmd == ROLLBACK
+    full_job = args.write or cmd == TOKEN.decode() or rollback or args.listen
+    needs_arm = args.write or bool(args.command and args.command.startswith("ARM-"))
+    if full_job or args.validate or needs_arm:
         if not args.source or not args.sha:
             p.error("--source and --sha are required for write, validate or explicit command")
     if args.write and not args.stock:
         p.error("--stock external backup is required before ARM for full-image writes")
-    if args.command == "ARM-STOCK-ROLLBACK" and not args.selected_sha:
+    if rollback and not args.selected_sha:
         p.error("--selected-sha is required for rollback to verify the canonical UF2 READY hash")
-    if args.command != "ARM-STOCK-ROLLBACK" and args.selected_sha is not None:
+    if not rollback and args.selected_sha is not None:
         p.error("--selected-sha is only valid for stock rollback")
+    if args.rom_out and cmd not in ("R", "G"):
+        p.error("--rom-out requires --read R or G")
+    if args.eeprom_out and cmd not in ("Q", "E", "EEPROM-READ"):
+        p.error("--eeprom-out requires an EEPROM read")
     if args.selected_sha:
         hash_pin(args.selected_sha)
     if args.command and not (args.command.startswith("ARM-") or args.command.startswith(("ADDR ", "ROM-READ", "CONFIG-READ", "INFO-READ", "EEPROM-READ"))):
@@ -287,7 +298,7 @@ def main():
     if len(ports) != 1:
         p.error(f"expected exactly one Pico writer, found {len(ports)}")
     stock_sha = hashlib.sha256(args.stock.read_bytes()).hexdigest() if args.stock else None
-    collector = Collector(selected, args.sha, args.from_sha, stock_sha) if args.sha and selected else None
+    collector = Collector(selected, args.sha, args.from_sha, stock_sha, args.selected_sha) if full_job and args.sha and selected else None
     end = time.monotonic() + args.seconds
     sent = False
     rom = {}
@@ -295,8 +306,8 @@ def main():
     capture = Capture()
     with Serial(ports[0].device, 115200, timeout=2) as serial:
         serial.reset_input_buffer()
-        if args.read or args.status or (args.command and not args.command.startswith("ARM-")):
-            data = args.command or args.read or "S"
+        if cmd and not needs_arm:
+            data = cmd
             serial.write(data.encode("ascii") + b"\n")
             serial.flush()
             sent = True
@@ -308,45 +319,26 @@ def main():
             if args.log:
                 with args.log.open("a", encoding="ascii") as log:
                     log.write(line + "\n")
-            if args.write and not sent:
-                if line.startswith("READY - selected ROM writer SHA256 "):
-                    ready_hash(line, ready_expected("ARM-SELECTED-ROM", args.sha, args.selected_sha))
-                    serial.write(TOKEN)
-                    serial.flush()
-                    sent = True
-                    continue
+            if line.startswith("STOP"): raise ValueError(line)
+            if args.rom_out and args.rom_out.exists():
+                raise ValueError("ROM output already exists")
+            if args.eeprom_out and args.eeprom_out.exists():
+                raise ValueError("EEPROM output already exists")
+            if needs_arm and not sent:
                 if line.startswith("READY"):
-                    raise ValueError("wrong UF2; selected writer READY/hash not present; ARM not sent")
-                if line.startswith("STOP"):
-                    raise ValueError(line)
+                    arm_for_ready(serial, line, cmd or TOKEN, args.sha, args.selected_sha)
+                    sent = True
                 continue
-            if args.read or args.status or args.command:
-                if args.command and args.command.startswith("ARM-") and not sent:
-                    if line.startswith("READY"):
-                        arm_for_ready(serial, line, args.command, args.sha, args.selected_sha)
-                        sent = True
-                    elif line.startswith("STOP"):
-                        raise ValueError(line)
-                    continue
-                if line.startswith("STOP"):
-                    raise ValueError(line)
-                if not (args.command and args.command.startswith("ARM-")):
-                    capture.feed(line)
-                read_regions(line, rom, ee)
-                if line.startswith("DONE") or (line.startswith("RAIL MV ") and (args.read == "S" or args.status)):
-                    if not (args.command and args.command.startswith("ARM-")):
-                        capture.finish(args.command or args.read or "S", args.rom_out, args.eeprom_out)
-                    if args.rom_out and len(rom) == 2048 and set(rom) == set(range(2048)):
-                        args.rom_out.write_bytes(struct.pack("<2048H", *(rom[i] for i in range(2048))))
-                    if args.eeprom_out and len(ee) == 128 and set(ee) == set(range(128)):
-                        args.eeprom_out.write_bytes(bytes(ee[i] for i in range(128)))
-                    if args.rom_out and not (len(rom) == 2048): raise ValueError("ROM output requested but capture incomplete")
-                    if args.eeprom_out and not (len(ee) == 128): raise ValueError("EEPROM output requested but capture incomplete")
+            if collector is not None:
+                collector.feed(line)
+                if collector.done:
+                    collector.finish()
                     return
                 continue
-            collector.feed(line)
-            if collector.done:
-                collector.finish()
+            capture.feed(line)
+            if (line.startswith("DONE") or (line.startswith("RAIL MV ") and cmd == "S")
+                    or (line.startswith("RESET -") and cmd == "X")):
+                capture.finish(cmd, args.rom_out, args.eeprom_out)
                 return
     p.error("timed out; no automatic retry")
 

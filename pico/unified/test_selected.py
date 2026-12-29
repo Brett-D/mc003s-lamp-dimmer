@@ -188,7 +188,7 @@ class CollectorTests(unittest.TestCase):
             serial_number = "J2ID01"
         class Serial:
             def __init__(self, sha):
-                self.lines = [f"READY - selected ROM writer SHA256 {sha} ARM-SELECTED-ROM only".encode(), b"DONE - explicit operation complete"]
+                self.lines = [f"READY - selected ROM writer SHA256 {sha} ARM-SELECTED-ROM only".encode(), b"DONE - selected ROM verified; config/info/EEPROM unchanged"]
                 self.writes = []
             def reset_input_buffer(self): pass
             def __enter__(self): return self
@@ -202,12 +202,33 @@ class CollectorTests(unittest.TestCase):
             ee.write_bytes(b"\xff" * 128)
             argv = ["collector", "--command", "ARM-STOCK-ROLLBACK", "--source", str(STOCK), "--sha", STOCK_HASH, "--selected-sha", self.sha, "--eeprom", str(ee)]
             with mock.patch("sys.argv", argv), mock.patch("serial.Serial", return_value=serial), mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), mock.patch("builtins.print"):
-                main()
+                with mock.patch.object(Collector, "finish", return_value=None):
+                    main()
         self.assertEqual(serial.writes, [b"ARM-STOCK-ROLLBACK\n"])
         serial = Serial(STOCK_HASH)
         with self.assertRaises(ValueError):
             arm_for_ready(serial, f"READY - selected ROM writer SHA256 {STOCK_HASH} ARM-SELECTED-ROM only", "ARM-STOCK-ROLLBACK", STOCK_HASH, self.sha)
         self.assertEqual(serial.writes, [])
+
+    def test_rollback_waits_for_verified_readback_evidence(self):
+        class Port:
+            device = "FAKE"; vid = 0x1209; pid = 1; serial_number = "J2ID01"
+        class Serial:
+            def __init__(self, lines): self.lines = lines; self.writes = []
+            def reset_input_buffer(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def readline(self): return self.lines.pop(0)
+            def write(self, value): self.writes.append(value)
+            def flush(self): pass
+        with tempfile.TemporaryDirectory() as tmp:
+            ee = Path(tmp) / "eeprom.bin"; ee.write_bytes(b"\xff" * 128)
+            argv = ["collector", "--command", "ARM-STOCK-ROLLBACK", "--source", str(STOCK), "--sha", STOCK_HASH, "--selected-sha", self.sha, "--eeprom", str(ee)]
+            serial = Serial([f"READY - selected ROM writer SHA256 {self.sha} ARM-SELECTED-ROM only".encode(), b"DONE - explicit operation complete"])
+            with mock.patch("sys.argv", argv), mock.patch("serial.Serial", return_value=serial), mock.patch("serial.tools.list_ports.comports", return_value=[Port()]), mock.patch("builtins.print"):
+                with self.assertRaises(ValueError):
+                    main()
+            self.assertEqual(serial.writes, [b"ARM-STOCK-ROLLBACK\n"])
 
     def test_flash_validator_rejects_missing_rp2040_family_flag(self):
         def block(index, flags):
