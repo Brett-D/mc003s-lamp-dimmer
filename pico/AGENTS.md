@@ -95,6 +95,8 @@ This section refers to the **old read-only diagnostic reader**, not the generic 
 
 Known pitfall: after `STOP`, `G` may refuse to rearm because the old reader leaves `op = Some(PowerCycles)`; it does not clear it when done. Reload/reset the **Pico reader** (or reload its UF2) before another `G`; the failure is not evidence of a U8 fault and does not require U8 erasure. After reload, wait for `READY` and check `S`/rail again before starting another diagnostic. Do not automatically resend `G`.
 
+The [unified reader](unified/README.md) reports `Q RAIL <index> <before> <on> <after>` for each quick-read power session (hex mV; `FFFF` means unavailable), and `Q BACKUP` separately from EEPROM format validity. It tolerates config word 1 bit 0 either set or clear in read-only mode; destructive preflight still requires exact config.
+
 `3F1A` is the expected family ID for this receiver; `3FFF` is **not a valid ID** and often means SDA is high/floating, not proof the chip is damaged. A good target rail, for example 3,190 mV, can coexist with a failed ID. Check SDA wiring and continuity, Pico GND, power-off/discharge, SCK/MODEL, pull-down, and the unlock timing (125 us after power-on); use a fresh power session and do not interpret `3FFF` as permission to erase or write. `3F25` is a known different family ID; this tool does not support it for writes. Family IDs do not prove silicon identity.
 
 ## Public-safe boundaries
