@@ -56,7 +56,7 @@ On Windows, if a GNU Rust host reports `dlltool.exe` missing, use an installed M
 cargo +stable-x86_64-pc-windows-msvc build --manifest-path pico/Cargo.toml --release --target thumbv6m-none-eabi --bin pico-programmer
 ```
 
-Unplug USB, hold **BOOTSEL**, plug USB in, release it, and copy `pico/target/pico-programmer.uf2` to `RPI-RP2`. The Pico restarts as USB CDC serial (VID/PID `2E8A:000A`, serial `WL2610-PICO`). The host automatically selects it if unique; otherwise pass `--port COM5` (or the equivalent device name on another OS). Wait for `READY`. The public firmware's SRAM state is lost on unplug/reset; re-upload backups and inputs before arming again. Do not confuse a UF2 that embeds private data with this generic UF2; never publish a private UF2.
+Unplug USB, hold **BOOTSEL**, plug USB in, release it, and copy `pico/target/pico-programmer.uf2` to `RPI-RP2`. The Pico restarts as USB CDC serial (firmware VID/PID `1209:0001`, serial `WL2610-PICO`). The host currently auto-detects `2E8A:000A`, so pass `--port COM5` (or the equivalent device name on another OS) explicitly. Wait for `READY`. The public firmware's SRAM state is lost on unplug/reset; re-upload backups and inputs before arming again. Do not confuse a UF2 that embeds private data with this generic UF2; never publish a private UF2.
 
 ### Read, backup and verify
 
