@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1020" viewBox="0 0 1100 1020" role="img" aria-labelledby="title desc">
+  <title id="title">Current Pico W to lamp receiver J1 wiring: four-GPIO target power</title>
+  <desc id="desc">Signal wiring is GP2, GP3 and GP4 through 1 kilohm to J1-1, J1-2 and J1-3. GP6 through GP9 are tied together and drive J1-4. GP26 senses VDD through 10 kilohms. GP5 is unused. Pico 3V3 OUT pin 36 is disconnected. Pico GND is connected to J1-5. The lamp must be disconnected from mains.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #142638; }
+    .title { font-size: 34px; font-weight: 750; }
+    .subtitle { font-size: 19px; fill: #405568; }
+    .section { font-size: 22px; font-weight: 750; }
+    .label { font-size: 19px; font-weight: 650; }
+    .small { font-size: 15px; fill: #405568; }
+    .chip { font-size: 17px; font-weight: 650; }
+    .white { fill: #fff; font-weight: 750; }
+    .line { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+    .thin { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="1100" height="1020" fill="#f4f7fa"/>
+  <rect x="24" y="22" width="1052" height="110" rx="15" fill="#fff"/>
+  <text x="48" y="67" class="title">CURRENT - Pico W to lamp receiver J1</text>
+  <text x="48" y="102" class="subtitle">Four-GPIO target power / receiver U8 / breadboard fixture</text>
+
+  <rect x="24" y="148" width="1052" height="66" rx="12" fill="#fff0df" stroke="#a34e05" stroke-width="2"/>
+  <text x="44" y="176" class="label">Mains disconnected; safely discharge stored energy and isolate the receiver from the mains stage.</text>
+  <text x="44" y="199" class="small">Do not attach USB, Pico or grounded test equipment to an energized lamp. Verify header orientation and continuity.</text>
+
+  <rect x="24" y="232" width="1052" height="516" rx="15" fill="#fff" stroke="#d8e0e8" stroke-width="2"/>
+  <text x="48" y="270" class="section">PICO W (physical pin numbers)</text>
+  <text x="700" y="270" class="section">LAMP RECEIVER J1 / U8</text>
+
+  <g class="line">
+    <path d="M355 322 H585" stroke="#0759b3"/>
+    <path d="M355 382 H585" stroke="#087d67"/>
+    <path d="M355 442 H585" stroke="#a34e05"/>
+    <path d="M355 505 H410 V460 H500 V505 H690" stroke="#b32444"/>
+    <path d="M355 540 H410 V505" stroke="#b32444"/>
+    <path d="M355 575 H410 V540" stroke="#b32444"/>
+    <path d="M355 655 H500 V505" stroke="#b32444"/>
+    <path d="M355 710 H430 M535 710 H565 V505" stroke="#7550a5" stroke-dasharray="8 6"/>
+    <path d="M690 322 H760 M690 382 H760 M690 442 H760 M690 505 H760 M690 608 H760" stroke="#33465b" stroke-width="2"/>
+  </g>
+  <path d="M355 608 H690" class="line" stroke="#fff" style="stroke-width:12"/>
+  <path d="M355 608 H690" class="line" stroke="#33465b"/>
+  <circle cx="410" cy="505" r="6" fill="#b32444"/>
+  <circle cx="500" cy="505" r="6" fill="#b32444"/>
+  <circle cx="565" cy="505" r="6" fill="#7550a5"/>
+
+  <g>
+    <rect x="48" y="300" width="307" height="44" rx="8" fill="#e6f1ff"/>
+    <text x="62" y="328" class="label">GP2 / pin 4 - SDA</text>
+    <rect x="585" y="300" width="105" height="44" rx="8" fill="#e6f1ff"/>
+    <text x="602" y="328" class="label">1 kOhm</text>
+    <rect x="760" y="300" width="292" height="44" rx="8" fill="#e6f1ff"/>
+    <text x="776" y="328" class="label">J1-1 / U8 pin 9 - SDA / PB1</text>
+
+    <rect x="48" y="360" width="307" height="44" rx="8" fill="#e0f6ef"/>
+    <text x="62" y="388" class="label">GP3 / pin 5 - SCK</text>
+    <rect x="585" y="360" width="105" height="44" rx="8" fill="#e0f6ef"/>
+    <text x="602" y="388" class="label">1 kOhm</text>
+    <rect x="760" y="360" width="292" height="44" rx="8" fill="#e0f6ef"/>
+    <text x="776" y="388" class="label">J1-2 / U8 pin 8 - SCK / PB2</text>
+
+    <rect x="48" y="420" width="307" height="44" rx="8" fill="#fff0df"/>
+    <text x="62" y="448" class="label">GP4 / pin 6 - MODEL</text>
+    <rect x="585" y="420" width="105" height="44" rx="8" fill="#fff0df"/>
+    <text x="602" y="448" class="label">1 kOhm</text>
+    <rect x="760" y="420" width="292" height="44" rx="8" fill="#fff0df"/>
+    <text x="776" y="448" class="label">J1-3 / U8 pin 6 - MODEL / PB4</text>
+
+    <rect x="48" y="483" width="307" height="44" rx="8" fill="#fde8ec"/>
+    <text x="62" y="511" class="label">GP6 / pin 9 - power GPIO</text>
+    <rect x="48" y="518" width="307" height="44" rx="8" fill="#fde8ec"/>
+    <text x="62" y="546" class="label">GP7 / pin 10 - power GPIO</text>
+    <rect x="48" y="553" width="307" height="34" rx="8" fill="#fde8ec"/>
+    <text x="62" y="576" class="label">GP8 / pin 11 - power GPIO</text>
+    <rect x="48" y="633" width="307" height="44" rx="8" fill="#fde8ec"/>
+    <text x="62" y="661" class="label">GP9 / pin 12 - power GPIO</text>
+    <rect x="760" y="483" width="292" height="44" rx="8" fill="#fde8ec"/>
+    <text x="776" y="511" class="label">J1-4 / U8 pins 12,14 - VDD</text>
+    <text x="760" y="546" class="small">VDD / RFVDD; tie the GPIOs together</text>
+    <text x="760" y="568" class="small">directly; switch all four together.</text>
+
+    <rect x="48" y="688" width="307" height="44" rx="8" fill="#f0eafa"/>
+    <text x="62" y="716" class="label">GP26 / pin 31 - ADC sense</text>
+    <rect x="430" y="688" width="105" height="44" rx="8" fill="#f0eafa"/>
+    <text x="443" y="716" class="label">10 kOhm</text>
+    <text x="760" y="712" class="small">Senses J1-4 VDD; not a power source.</text>
+
+    <rect x="760" y="586" width="292" height="44" rx="8" fill="#e9edf2"/>
+    <text x="776" y="614" class="label">J1-5 / U8 pin 2 - VSS / GND</text>
+    <rect x="48" y="590" width="307" height="36" rx="8" fill="#e9edf2"/>
+    <text x="62" y="614" class="label">Pico GND / pin 3</text>
+  </g>
+
+  <rect x="24" y="764" width="1052" height="228" rx="15" fill="#fff" stroke="#d8e0e8" stroke-width="2"/>
+  <text x="48" y="802" class="section">Breadboard connections (same fixture; not a general power-supply design)</text>
+  <text x="48" y="835" class="chip">Signal leads: GP2 pin 4 through 1 kOhm to J1-1; GP3 pin 5 through 1 kOhm to J1-2;</text>
+  <text x="48" y="859" class="chip">GP4 pin 6 through 1 kOhm to J1-3; Pico GND pin 3 to J1-5. GP5 unused / high-Z.</text>
+  <text x="48" y="892" class="chip">Power: Pico GP6/7/8/9 at a9 / a10 / a11 / a12 tie to a24 / b24 / c24 / e24.</text>
+  <text x="48" y="916" class="chip">Then d24 to g24 is jumpered to j24 / J1-4. GP26 pin 31 senses via i29 to i24 (10 kOhm).</text>
+  <text x="48" y="949" class="chip">OLD CONNECTION DISCONNECTED: Pico 3V3 OUT pin 36 / j5 to a24. Do not reconnect it.</text>
+  <text x="48" y="978" class="small">The old J2-4 'leave open' instruction is historical remote-fixture wiring only; it is not current receiver power wiring.</text>
+</svg>

@@ -21,6 +21,8 @@ This is an investigation of one board set, not replacement firmware. The remote 
 
 The remote reported family ID `0x3F1A`. Its SOP16 layout, 12 MHz crystal, programming signals and memory organization are consistent with a **WL2610G-compatible 2.4 GHz radio MCU**. The receiver also reported `0x3F1A`; `0x3F25` is another known family ID, not silicon proof, and uses different vendor routines. The tested programmer is for the `0x3F1A` variant only; the remote's J2 and receiver's J1 are different physical headers.
 
+See the [current receiver J1 four-GPIO power diagram](pico/images/pico-w-j1-current-power.svg) and the [historical remote J2 signal photo](pico/images/Pico-W-J2-wiring.png). The photo's J2-4 “leave open” note is historical and is **not** current receiver power wiring.
+
 ### Remote J2 bench notes
 
 Pad numbers follow the numbering used during this investigation, not a guaranteed orientation for other revisions. Check continuity rather than inferring which end is pad 1.

@@ -17,6 +17,15 @@ The examined receiver has 2,048 14-bit program words (4,096 bytes, little-endian
 
 The receiver U8/J1 handles local capacitive touch, radio reception and dimming. The rotary remote U10/J2 is a separate transmitter; its backups are not interchangeable with U8's. J1 pad numbering below is from the examined board, not a guaranteed orientation on other revisions.
 
+### Wiring diagrams
+
+| Current receiver power wiring | Historical signal wiring with Pico photo |
+| --- | --- |
+| [![Current Pico W to receiver J1: four-GPIO power](images/pico-w-j1-current-power.svg)](images/pico-w-j1-current-power.svg) | [![Historical Pico W / remote J2 signal wiring with Pico photo](images/Pico-W-J2-wiring.png)](images/Pico-W-J2-wiring.png) |
+| **Current:** lamp receiver J1; GP6–GP9 tied for target power, GP26 sense, GP5 unused. | **Historical:** rotary remote J2 signal fixture; J2-4 says leave open. That instruction is **not current power wiring**. The signal paths are shown for reference only. |
+
+The current diagram labels `GP6/7/8/9` physical pins `9/10/11/12` (breadboard `a9/a10/a11/a12`) tied to `a24/b24/c24/e24`; `d24–g24` is jumpered to `j24/J1-4`. GP26 physical pin 31 senses via the existing 10 kOhm branch `i29–i24`. GP5 is unused/high-Z. The old Pico 3V3 OUT physical pin 36 / `j5→a24` connection is disconnected; do not reconnect it. The historical photo is a remote J2 fixture, not a receiver J1 power diagram.
+
 | Pico W | Connection | Receiver J1 | U8 / function |
 | --- | --- | --- | --- |
 | GP2, physical pin 4 | 1 kOhm series | J1-1 | Pin 9, PB1/SDA (bidirectional) |
