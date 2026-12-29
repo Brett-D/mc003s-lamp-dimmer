@@ -4,8 +4,9 @@ import struct
 import tempfile
 import unittest
 
-from collect_selected_rom import Collector, DONE, TOKEN, ready_hash
+from collect_selected_rom import Collector, DONE, TOKEN, ready_expected, ready_hash
 from image_validation import CONFIG, INFO, KNOWN_PRIOR_HASH, STOCK_HASH, validate, synthetic_stock
+from ram_uf2 import package, uf2_blocks
 
 HERE = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
@@ -134,6 +135,49 @@ class CollectorTests(unittest.TestCase):
             ready_hash(line, "0" * 64)
         with self.assertRaises(ValueError):
             ready_hash("READY - flash finisher: ARM-FLASH-FINISH only", self.sha)
+
+    def test_rollback_ready_uses_embedded_candidate_not_stock(self):
+        line = f"READY - selected ROM writer SHA256 {self.sha} ARM-SELECTED-ROM only"
+        self.assertEqual(ready_hash(line, ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, self.sha)), self.sha)
+        with self.assertRaises(ValueError):
+            ready_hash(line, ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, STOCK_HASH))
+        with self.assertRaises(ValueError):
+            ready_expected("ARM-STOCK-ROLLBACK", STOCK_HASH, None)
+
+    def test_flash_and_sram_blocks_both_set_family_id_present(self):
+        for base in (0x10000000, 0x20000000):
+            data = uf2_blocks(bytes(512), base, 2)
+            for i in range(2):
+                fields = struct.unpack_from("<8I", data, i * 512)
+                self.assertEqual(fields[2], 0x2000)
+                self.assertEqual(fields[3], base + i * 256)
+                self.assertEqual(fields[7], 0xe48bff56)
+                self.assertEqual(struct.unpack_from("<I", data, i * 512 + 508)[0], 0x0ab16f30)
+
+    def test_flash_packager_preserves_boot2_and_sets_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            elf = bytearray(0x500)
+            elf[:7] = b"\x7fELF\x01\x01\x01"
+            struct.pack_into("<H", elf, 18, 40)
+            struct.pack_into("<I", elf, 24, 0x10000101)
+            struct.pack_into("<I", elf, 28, 52)
+            struct.pack_into("<HH", elf, 42, 32, 1)
+            struct.pack_into("<8I", elf, 52, 1, 0x100, 0x10000000, 0x10000000, 0x108, 0x108, 0, 4)
+            elf[0x100:0x104] = b"BOOT"
+            struct.pack_into("<II", elf, 0x200, 0x20042000, 0x10000101)
+            crc = 0xffffffff
+            for b in elf[0x100:0x1fc]:
+                crc ^= b << 24
+                for _ in range(8):
+                    crc = ((crc << 1) ^ (0x04c11db7 if crc & 0x80000000 else 0)) & 0xffffffff
+            struct.pack_into("<I", elf, 0x1fc, crc)
+            path = Path(tmp) / "synthetic.elf"
+            path.write_bytes(elf)
+            data, base, reset, count = package(path, flash=True)
+            self.assertEqual((base, reset, count), (0x10000000, 0x10000101, 2))
+            self.assertEqual(data[32:36], b"BOOT")
+            for i in range(count):
+                self.assertEqual(struct.unpack_from("<I", data, i * 512 + 8)[0], 0x2000)
 
     def test_stock_rollback_is_explicit_and_known_prior_is_hash_pinned(self):
         self.assertEqual(validate(STOCK, STOCK_HASH), self.stock)

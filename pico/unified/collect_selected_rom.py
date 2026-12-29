@@ -22,6 +22,14 @@ def ready_hash(line, expected):
     return parts[6].lower()
 
 
+def ready_expected(command, sha, selected_sha):
+    if command == "ARM-STOCK-ROLLBACK":
+        if not selected_sha:
+            raise ValueError("--selected-sha is required for rollback to verify the canonical UF2 READY hash")
+        return selected_sha
+    return selected_sha or sha
+
+
 class Collector:
     def __init__(self, selected, sha, from_sha=None, stock_sha=None):
         self.selected = selected
@@ -217,7 +225,7 @@ def main():
                     log.write(line + "\n")
             if args.write and not sent:
                 if line.startswith("READY - selected ROM writer SHA256 "):
-                    ready_hash(line, args.selected_sha or args.sha)
+                    ready_hash(line, ready_expected(args.command, args.sha, args.selected_sha))
                     serial.write(TOKEN)
                     serial.flush()
                     sent = True
@@ -230,7 +238,7 @@ def main():
             if args.read or args.status or args.command:
                 if args.command and args.command.startswith("ARM-") and not sent:
                     if line.startswith("READY"):
-                        ready_hash(line, args.selected_sha or args.sha)
+                        ready_hash(line, ready_expected(args.command, args.sha, args.selected_sha))
                         serial.write(args.command.encode("ascii") + b"\n")
                         serial.flush()
                         sent = True
