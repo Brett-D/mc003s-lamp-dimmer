@@ -1,0 +1,12 @@
+# Keep local program images, captures, traces and build output out of Git.
+/*
+!/.gitignore
+!/Cargo.toml
+!/Cargo.lock
+!/README.md
+!/src/
+!/tests/
+/src/*
+!/src/*.rs
+/tests/*
+!/tests/*.rs

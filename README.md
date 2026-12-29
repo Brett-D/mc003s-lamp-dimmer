@@ -4,7 +4,9 @@ Can a tap on the lamp toggle power instead of cycling through brightness levels,
 
 **The remote can probably stay stock.** Its firmware builds distinct messages for the two dial directions, a short press and a sustained press. The dial messages describe steps, not an absolute brightness value. The next question is where the lamp interprets those messages and its own touch input.
 
-This is a read-only investigation of one board set, not replacement firmware or a flashing guide. The remote has one credible full capture, not two independent matching reads. The receiver firmware has not been read.
+This is a read-only investigation of one board set, not replacement firmware or a flashing guide. The remote has one credible full capture, not two independent matching reads.
+
+The [offline Rust emulator](emulator/README.md) used for receiver analysis includes a synthetic timer demo and tests that need no firmware or hardware.
 
 [Hardware](#hardware) · [Input handling](#input-handling) · [Radio payload](#radio-payload) · [Firmware map](#firmware-map) · [Readout comparison](#readout-comparison) · [Open questions](#open-questions)
 
@@ -149,4 +151,4 @@ If the reads disagree, inspect clock, mode, data and power sense together. The r
 - [WL2610G MCU core manual v1.4](http://meshstar.cn/download/%E9%80%9A%E7%94%A8MCU/WL2610G%20MCUCORE%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8CV1.4.pdf) - memory organization, port banking and interrupt behavior.
 - [Manufacturer documentation index](http://meshstar.cn/support.html) - alternate source for both manuals.
 
-This repository publishes original observations and analysis only. It does not distribute manufacturer firmware, raw dumps, vendor tools, device-specific identifiers or a verified recovery image. No changes were written to the remote.
+This repository publishes original observations, analysis and emulator source. It does not distribute manufacturer firmware, raw dumps, vendor tools, device-specific identifiers or a verified recovery image. No changes were written to the remote.
