@@ -6,6 +6,8 @@ Agents: use the [Pico programming runbook](AGENTS.md) for the operational checkl
 
 The [unified programmer/reader source and host CLI](unified/README.md) is now published in `pico/unified`. It adds explicit address/ROM-word operations, EEPROM read/write/erase/verify, selected full images and stock rollback; see its README for canonical SRAM build and private backup inputs.
 
+The [USBROM/2 v2 source and host CLI](usb/README.md) adds USB selected-image staging and explicit ARM matching the target, prior and transaction tag. Its synthetic fixtures are offline-only and must not be installed on hardware.
+
 The [feature checklist](AGENTS.md#feature-checklist) distinguishes implemented public operations from missing standalone host commands. It covers ID/config/info/trim, explicit ROM addressing, full images and ROM-only boundaries, EEPROM read/write/verify, raw backups, erase modes and stock rollback.
 
 > [!CAUTION]

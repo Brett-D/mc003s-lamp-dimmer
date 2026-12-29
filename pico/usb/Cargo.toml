@@ -1,0 +1,33 @@
+[package]
+name = "wl2610-usb-programmer"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "wl2610-usb-programmer"
+path = "main.rs"
+
+[features]
+gpio-power = []
+eeprom-writer = ["gpio-power"]
+flash-writer = ["gpio-power"]
+selected-writer = ["flash-writer"]
+unified = ["selected-writer"]
+default = []
+
+[dependencies]
+cortex-m-rt = "0.7"
+embedded-hal = "1"
+cortex-m = "0.7"
+rp2040-hal = { version = "0.12", features = ["rt", "critical-section-impl"] }
+usb-device = "0.3"
+usbd-serial = "0.2"
+rp2040-boot2 = "0.3"
+
+[build-dependencies]
+sha2 = "0.10"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"

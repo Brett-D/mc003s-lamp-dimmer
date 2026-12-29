@@ -1,0 +1,11 @@
+target/
+__pycache__/
+*.pyc
+*.bin
+*.csv
+*.log
+*.uf2
+*.elf
+*.exe
+*.pdb
+local/

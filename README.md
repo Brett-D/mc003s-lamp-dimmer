@@ -12,6 +12,8 @@ Agents: start with the repository-root [AGENTS.md](AGENTS.md) and the [Pico prog
 
 The [unified Pico programmer/reader source and host CLI](pico/unified/README.md) is published; it includes explicit addressing, ROM and EEPROM operations, stock rollback and public-safe build instructions.
 
+The [USBROM/2 v2 source and agent guide](pico/usb/README.md) adds selected-image upload over USB without rebuilding the Pico firmware; its generated fixtures are synthetic and must not be installed on hardware.
+
 ## Hardware
 
 | Board marking | Observations | What remains uncertain |

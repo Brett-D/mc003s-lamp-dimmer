@@ -2,6 +2,8 @@
 
 This is the public-safe operational checklist for the examined lamp receiver, a WL2610G-compatible target reporting family ID `3F1A`. [Pico guide](README.md) · [Current J1 wiring diagram](images/pico-w-j1-current-power.svg) · [Historical J2 photo](images/Pico-W-J2-wiring.png) · [Repository instructions](../AGENTS.md). The current diagram is for receiver J1; the historical photo is for rotary-remote J2. Its `J2-4 leave open` note is **not** current receiver power wiring.
 
+The separate [USBROM/2 v2 programmer and agent guide](usb/AGENTS.md) adds selected-image upload over USB. It does not replace the pinned v1 artifacts. Its CHECK mode is an unarmable transport test; never install synthetic firmware or use sample data for a real chip.
+
 ## Feature checklist
 
 | Feature | Public coverage / boundary |
