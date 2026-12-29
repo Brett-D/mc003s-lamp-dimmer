@@ -4,9 +4,9 @@ Can a tap on the lamp toggle power instead of cycling through brightness levels,
 
 **The remote can probably stay stock.** Its firmware builds distinct messages for the two dial directions, a short press and a sustained press. The dial messages describe steps, not an absolute brightness value. The next question is where the lamp interprets those messages and its own touch input.
 
-This is a read-only investigation of one board set, not replacement firmware or a flashing guide. The remote has one credible full capture, not two independent matching reads. The receiver firmware has not been read.
+This is an investigation of one board set, not replacement firmware. The remote has one credible full capture, not two independent matching reads. The receiver has since been read and stock-restored on the bench; see the [Pico programming guide](pico/README.md) for the generic tool, backup procedure and evidence limits.
 
-[Hardware](#hardware) · [Input handling](#input-handling) · [Radio payload](#radio-payload) · [Firmware map](#firmware-map) · [Readout comparison](#readout-comparison) · [Open questions](#open-questions)
+[Hardware](#hardware) · [Input handling](#input-handling) · [Radio payload](#radio-payload) · [Firmware map](#firmware-map) · [Readout comparison](#readout-comparison) · [Open questions](#open-questions) · [Pico programmer](pico/README.md)
 
 ## Hardware
 
@@ -19,7 +19,7 @@ This is a read-only investigation of one board set, not replacement firmware or 
 > [!WARNING]
 > The lamp contains mains circuitry. Do not assume the receiver is isolated, or connect a USB programmer, logic analyzer or grounded test equipment to an energized lamp. The remote's J2 mapping is **not** a pinout for the lamp's J1. The bench observations below apply only to the battery remote, separate from the lamp.
 
-The remote reported family ID `0x3F1A`. Its SOP16 layout, 12 MHz crystal, programming signals and memory organization are consistent with a **WL2610G-compatible 2.4 GHz radio MCU**. The ID alone does not uniquely identify the chip. Nothing here establishes that the receiver uses the same silicon.
+The remote reported family ID `0x3F1A`. Its SOP16 layout, 12 MHz crystal, programming signals and memory organization are consistent with a **WL2610G-compatible 2.4 GHz radio MCU**. The receiver also reported `0x3F1A`; `0x3F25` is another known family ID, not silicon proof, and uses different vendor routines. The tested programmer is for the `0x3F1A` variant only; the remote's J2 and receiver's J1 are different physical headers.
 
 ### Remote J2 bench notes
 
@@ -140,7 +140,7 @@ If the reads disagree, inspect clock, mode, data and power sense together. The r
 
 1. Does a second full direct capture match all 2,048 words?
 2. Which physical dial direction maps to each command, and what does the receiver do on a sustained press?
-3. Which board handles the lamp's touch spring, remembers brightness and controls dimming? Identify U8 and independently map J1 before assuming similarity to the remote.
+3. Which board handles the lamp's touch spring, remembers brightness and controls dimming? U8/J1 is the local capacitive-touch/radio/dimmer controller; U10/J2 is a separate rotary transmitter. The receiver J1 has been mapped on the examined board (see the [Pico guide](pico/README.md)), but routing, polarity and timing at the actual touch/output remain unverified.
 4. Can the lamp implement tap-to-toggle, hold-to-dim and restoration of the previous brightness while preserving stock remote behavior? These are design goals, not implemented features.
 
 ## References and scope
@@ -149,4 +149,4 @@ If the reads disagree, inspect clock, mode, data and power sense together. The r
 - [WL2610G MCU core manual v1.4](http://meshstar.cn/download/%E9%80%9A%E7%94%A8MCU/WL2610G%20MCUCORE%E7%94%A8%E6%88%B7%E6%89%8B%E5%86%8CV1.4.pdf) - memory organization, port banking and interrupt behavior.
 - [Manufacturer documentation index](http://meshstar.cn/support.html) - alternate source for both manuals.
 
-This repository publishes original observations and analysis only. It does not distribute manufacturer firmware, raw dumps, vendor tools, device-specific identifiers or a verified recovery image. No changes were written to the remote.
+This repository publishes original observations, analysis and a generic programmer. It does not distribute manufacturer firmware, raw dumps, vendor tools, device-specific identifiers or a verified recovery image. No changes were written to the remote; the receiver's stock restore was observed on the bench, not a demonstration of normal lamp operation. The modified lamp candidate is separate and is not included.

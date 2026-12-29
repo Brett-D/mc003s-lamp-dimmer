@@ -1,0 +1,15 @@
+*.bin
+*.uf2
+*.elf
+*.log
+*.csv
+*.sal
+*.vcd
+*.sr
+*.zip
+private/
+captures/
+backups/
+target/
+__pycache__/
+*.pyc
