@@ -1,4 +1,4 @@
-# USBROM/2 v2.0.0 - synthetic Pico programmer reference
+# USBROM/2 v2.1.0 - synthetic Pico programmer reference
 
 This source-only package uses generated synthetic data. Never install a synthetic build on hardware. No private stock image, selected image, EEPROM, device pins or physical programming approval is distributed. See AGENTS.md for offline checks.
 
@@ -11,7 +11,7 @@ permission to retry or restore anything.
 
 ## Build once, select by USB
 
-From this directory, `python -B build_writer.py` builds `unified-pico-usb-v2.uf2` using
+From this directory, `python -B build_writer.py` builds `unified-pico-usb-v2.1.0.uf2` using
 the locked offline Cargo dependencies, thumbv6m-none-eabi and pyelftools. It does not
 access USB. The Pico needs a one-time install of this new firmware after approval.
 Changing candidate images then requires neither BOOTSEL nor rebuilding the UF2.
@@ -69,7 +69,7 @@ USB CDC, binary-safe ASCII hex, one LF-terminated line at a time (CR also termin
 CRC-32/ISO-HDLC is computed over the two-byte big-endian offset and the 64 raw bytes.
 
 ```text
-READY USBROM/2 v2.0.0 FW <firmware-source-sha> STOCK <stock-sha>
+READY USBROM/2 v2.1.0 FW <firmware-source-sha> STOCK <stock-sha>
 BEGIN 4096 <mode> <target-sha> <prior-sha>    -> ACK 0000
 DATA <offset-4hex> <payload> <crc-8hex>       -> ACK <next-offset-4hex>
 END                                          -> STAGED <mode> <target-sha> <prior-sha> <tag-8hex>
@@ -84,6 +84,8 @@ ARM rechecks the data before handing the words to the existing job. A wrong mode
 prior, target or tag invalidates the session. Reset, DTR loss, failure or 15 seconds
 of inactivity invalidates staging; no partial resume. The timer tag prevents accidental
 stale confirmations, not malicious hosts. The physical USB connection must be trusted.
+
+v2.1.0 removes the v2.0.0 fixed indication tail/UI safeguard; it was specific to that build, not a protocol requirement. The Pico still protects stock vectors, ISR and dimmer, requires a GOTO into populated extension ROM for non-stock images and checks stock integrity and exact pins. The host further restricts reviewed foreground sites; functional behavior must be reviewed separately.
 
 ## Offline tests and trace comparison
 

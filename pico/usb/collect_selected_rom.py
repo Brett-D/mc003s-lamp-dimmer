@@ -39,7 +39,7 @@ def serial_lines(serial, deadline):
         raise ValueError("timeout with an incomplete serial frame; do not re-arm")
 
 def ready_hash(line):
-    match = re.fullmatch(r"READY USBROM/2 v2\.0\.0 FW ([0-9a-f]{64}) STOCK ([0-9a-f]{64})", line)
+    match = re.fullmatch(r"READY USBROM/2 v2\.1\.0 FW ([0-9a-f]{64}) STOCK ([0-9a-f]{64})", line)
     if not match or match[2] != STOCK_HASH:
         raise ValueError("incompatible USB programmer or stock pin; no command sent")
     return match[1]

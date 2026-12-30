@@ -269,7 +269,7 @@ impl Out {
     }
 
     fn ready(&mut self) {
-        self.text(b"READY USBROM/2 v2.0.0 FW");
+        self.text(b"READY USBROM/2 v2.1.0 FW");
         self.hex_field(&protocol::FIRMWARE_HASH);
         self.append(b" STOCK");
         self.hex_field(&protocol::ROM_HASH);

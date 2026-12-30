@@ -13,7 +13,7 @@ def main():
     argparse.ArgumentParser(description="Build the persistent USB programmer, without any candidate").parse_args()
     validate(HERE / "synthetic-stock.bin", STOCK_HASH)
     eeprom()
-    out = HERE / "unified-pico-usb-v2.uf2"
+    out = HERE / "unified-pico-usb-v2.1.0.uf2"
     cmd = ["cargo", "+stable-x86_64-pc-windows-msvc", "build", "--locked", "--offline", "--release",
            "--features", "unified", "--target", "thumbv6m-none-eabi"]
     subprocess.run(cmd, cwd=HERE, check=True)

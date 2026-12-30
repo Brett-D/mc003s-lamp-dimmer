@@ -8,8 +8,8 @@ KNOWN_PRIOR_HASH = "b06d8726eb33366e82b6ce2ef15f75079c7e6511dbc4a8a01736cc2e63f4
 EEPROM_HASH = "e9175db65a9789096ca9cb5524d3abc2107df03e3c9ba3af1aca628f9c5d3bd2"
 CONFIG = (0x1000, 0x2000, 0, 1, 2, 3, 4, 0x52)
 INFO = (0,)*8 + (4000, 0, 25, 0, 0, 170, 4, 1)
+EXTENSION = 0x64E
 HOOKS = (0x232, 0x3D2, 0x3DD, 0x3E2, 0x605, 0x4EC)
-TAIL = (0x0374, 0x21EF, 0x1CED, 0x1D00)
 
 
 def sha(data):
@@ -38,29 +38,24 @@ def validate(path, expected, stock_path=None):
     stock = struct.unpack("<2048H", stock_raw)
     anchors = {0: 0x180A, 4: 0x00FE, 9: 0x1A96, 10: 0x1D92, 0x194: 0x3264, 0x1BA: 0x01C0,
                0x232: 0x2A83, 0x3D2: 0x01BC, 0x3DD: 0x217A, 0x3E2: 0x133F, 0x605: 0x290B, 0x4EC: 0x03F4}
-    if any(stock[i] != w for i, w in anchors.items()) or any(stock[0x64E:]):
+    if any(stock[i] != w for i, w in anchors.items()) or any(stock[EXTENSION:]):
         raise ValueError("stock receiver layout mismatch")
     if expected == STOCK_HASH:
         if selected != stock:
             raise ValueError("stock rollback target differs from backup")
         return selected
-    staged = selected[0x4EC] != stock[0x4EC]
-    if staged and (selected[0x4EC] != 0x1FFC or selected[0x605] != stock[0x605] or selected[0x7FC:] != TAIL):
-        raise ValueError("selected indication hook/tail does not match reviewed layout")
-    for i in range(0x64E):
-        if i in HOOKS:
-            if staged and i in (0x4EC, 0x605):
-                continue
-            if not staged and i == 0x4EC:
-                continue
-            w = selected[i]
-            upper = 0x749 if staged else 0x738
-            if w >> 11 != 3 or not 0x64E <= (w & 0x7FF) < upper:
-                raise ValueError(f"selected hook outside reviewed ROM at {i:04X}")
-        elif selected[i] != stock[i]:
+    redirected = False
+    for i in range(EXTENSION):
+        if selected[i] == stock[i]:
+            continue
+        if i not in HOOKS:
             raise ValueError(f"selected image changes stock ISR/dimmer or unreviewed ROM at {i:04X}")
-    if not selected[0x64E] or not selected[0x749 if staged else 0x738]:
-        raise ValueError("selected hook/UI is empty")
+        dest = selected[i] & 0x7FF
+        if selected[i] >> 11 != 3 or dest < EXTENSION or not selected[dest]:
+            raise ValueError(f"expected a redirect to populated extension ROM at {i:04X}")
+        redirected = True
+    if not redirected:
+        raise ValueError("selected extension has no stock redirect")
     return selected
 
 

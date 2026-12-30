@@ -55,7 +55,7 @@ class CollectorTests(unittest.TestCase):
         self.selected = tuple(self.selected)
         self.raw = struct.pack("<2048H", *self.selected)
         self.sha = hashlib.sha256(self.raw).hexdigest()
-        self.ready = f"READY USBROM/2 v2.0.0 FW {'a'*64} STOCK {STOCK_HASH}"
+        self.ready = f"READY USBROM/2 v2.1.0 FW {'a'*64} STOCK {STOCK_HASH}"
 
     def transfer(self, mode, prior, target=None):
         return [self.ready, *(f"ACK {offset:04X}" for offset in range(0,4097,64)),
@@ -188,7 +188,8 @@ class CollectorTests(unittest.TestCase):
             path = Path(tmp) / "candidate.bin"
             path.write_bytes(self.raw)
             args = ["--upload", "--source", str(path), "--sha", self.sha]
-            for bad in ("READY - selected ROM writer SHA256 " + self.sha, self.ready.replace(STOCK_HASH, "0"*64)):
+            for bad in ("READY - selected ROM writer SHA256 " + self.sha, self.ready.replace(STOCK_HASH, "0"*64),
+                        self.ready.replace("v2.1.0", "v2.0.0")):
                 with self.assertRaisesRegex(ValueError, "incompatible"):
                     self.dispatch(args, [bad])
                 self.port.write.assert_not_called()
@@ -423,7 +424,7 @@ class CollectorTests(unittest.TestCase):
         c = Collector(self.selected, self.sha, "a" * 64)
         self.assertEqual(c.from_sha, "a" * 64)
 
-    def test_staged_indication_layout_is_exact(self):
+    def test_staged_indication_layout_is_not_mandatory(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "staged.bin"
             selected = list(self.stock)
@@ -433,13 +434,19 @@ class CollectorTests(unittest.TestCase):
             selected[0x4EC] = 0x1FFC
             selected[0x64E] = 1
             selected[0x749] = 1
-            selected[0x7FC:] = [0x0374, 0x21EF, 0x1CED, 0x1D00]
+            selected[0x73B] = 1
+            selected[0x7FC:] = [1, 1, 1, 1]
             raw = struct.pack("<2048H", *selected); p.write_bytes(raw)
             self.assertEqual(validate(p, hashlib.sha256(raw).hexdigest()), tuple(selected))
-            for addr, value in [(0x4EC, 0x1FFD), (0x605, 0x1E4E), (0x7FC, 0), (0x232, 0x1F49)]:
+            for addr, value in [(0x4EC, 0x1FFD), (0x605, 0x1E4E), (0x232, 0x1F49)]:
                 bad = selected.copy(); bad[addr] = value; raw = struct.pack("<2048H", *bad); p.write_bytes(raw)
-                with self.assertRaises(ValueError):
-                    validate(p, hashlib.sha256(raw).hexdigest())
+                if addr == 0x4EC:
+                    bad[0x7FD] = 1
+                    raw = struct.pack("<2048H", *bad); p.write_bytes(raw)
+                if addr == 0x232:
+                    bad[0x749] = 1
+                    raw = struct.pack("<2048H", *bad); p.write_bytes(raw)
+                self.assertEqual(validate(p, hashlib.sha256(raw).hexdigest()), tuple(bad))
 
     def test_flash_uf2_requires_rp2040_family_flag(self):
         def block(index, flags):
