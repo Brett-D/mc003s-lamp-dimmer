@@ -388,6 +388,8 @@ impl Cpu {
             let (lo, hi) = self.indirect_range.unwrap_or((result, result));
             self.indirect_range = Some((lo.min(result), hi.max(result)));
         }
+        let remote_hook = crate::full::REMOTE.contains(&site) && f != 0
+            && matches!(result, 0x4f | 0x62 | 0x63 | 0x65..=0x68 | 0x6f);
         match self.owner {
             Owner::Receiver if WORKSPACE.contains(&result) => {
                 return Err(format!(
@@ -395,11 +397,11 @@ impl Cpu {
                 ));
             }
             Owner::Linked if (0x61..=0x6f).contains(&result) || matches!(result, 0x50 | 0x7c | 0x7d) => {
-                if (f == 0 && !(result == 0x50 && site == 0x627)) || (site < 0x64e && !matches!(site, 0x232 | 0x2b3 | 0x2c2 | 0x2c7 | 0x3d2 | 0x3dd | 0x3e2 | 0x4ec | 0x627)) {
+                if (f == 0 && !(result == 0x50 && site == 0x627)) || (site < 0x64e && !remote_hook && !matches!(site, 0x232 | 0x2b3 | 0x2c2 | 0x2c7 | 0x3d2 | 0x3dd | 0x3e2 | 0x4ec | 0x627)) {
                     return Err(format!("stock accessed reserved linked RAM {result:03X} at {site:04X}"));
                 }
             }
-            Owner::Linked if matches!(result, 0x2a | 0x2b | 0x4f | 0x41 | 0x7f) && site < 0x64e && site != 0x627 => {
+            Owner::Linked if matches!(result, 0x2a | 0x2b | 0x4f | 0x41 | 0x7f) && site < 0x64e && site != 0x627 && !(remote_hook && result == 0x4f) => {
                 return Err(format!("stock accessed reserved full RAM {result:03X} at {site:04X}"));
             }
             Owner::Diagnostic if (0x61..=0x6f).contains(&result) || matches!(result, 0x7c | 0x7d | 0x7e | 0x7f) => {

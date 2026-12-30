@@ -26,6 +26,7 @@
 .equ press_delta 97
 .equ hold_delta 49
 .equ ui 0x751
+.equ service_ui 0
 .equ stock_dimmer 0x194
 .equ stock_off 0x1ba
 .equ touch_ready 0x238
@@ -147,7 +148,7 @@ btrss status carry
 decr elapsed_hi 1
 movia threshold_high
 subar elapsed_hi 1
-call ui
+call service_ui
 call apply
 call edge_watchdog
 goto service

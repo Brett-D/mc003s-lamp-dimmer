@@ -537,6 +537,30 @@ fn full_tap(c: &mut Cpu, p: &[u16], clock: u32, edge: &mut Option<u64>, period: 
     Ok(())
 }
 
+fn remote_action(c: &mut Cpu, p: &[u16], seq: u8, command: u8, edge: &mut Option<u64>, period: u64) -> Result<(), String> {
+    let mut next = edge.ok_or("remote action fixture requires sync")?;
+    for _ in 0..10 {
+        linked_send(c, p, seq, command, &mut next, period)?;
+        *edge = Some(next);
+        full_run(c, p, 10, 8_000_000, 2048, edge, period)?;
+        next = edge.unwrap();
+    }
+    Ok(())
+}
+
+fn local_preset(c: &mut Cpu, p: &[u16], target: u8, edge: &mut Option<u64>, period: u64) -> Result<(), String> {
+    let taps = match target {
+        60 => 3,
+        90 => 4,
+        _ => return Err("invalid local preset fixture".into()),
+    };
+    for _ in 0..taps {
+        full_run(c, p, 80, 8_000_000, 1800, edge, period)?;
+        full_run(c, p, 120, 8_000_000, 2048, edge, period)?;
+    }
+    verify_level(c, target, "local preset fixture")
+}
+
 fn latency_run(c: &mut Cpu, p: &[u16], ms: u64, raw: u16, edge: &mut u64, period: u64) -> Result<Option<u64>, String> {
     c.board.touch_count = raw;
     let end = c.cycles + ms * 8000;
@@ -623,16 +647,7 @@ fn slow_recovery(image: &[u16], latency: u32, period: u64) -> Result<(), String>
     until(&mut c, image, 1_000_000, |x| x.pc == MAIN)?;
     let mut edge = Some(c.cycles + 100);
     full_run(&mut c, image, 300, 8_000_000, 2048, &mut edge, period)?;
-    for seq in 1..=3 {
-        for _ in 0..10 {
-            let mut next = edge.unwrap_or(c.cycles);
-            linked_send(&mut c, image, seq, 0x49, &mut next, period)?;
-            edge = Some(next);
-            full_run(&mut c, image, 10, 8_000_000, 2048, &mut edge, period)?;
-        }
-        full_run(&mut c, image, 100, 8_000_000, 2048, &mut edge, period)?;
-    }
-    verify_level(&c, 90, "slow recovery max fixture")?;
+    local_preset(&mut c, image, 90, &mut edge, period)?;
     edge = None;
     full_run(&mut c, image, 250, 8_000_000, 2048, &mut edge, period)?;
     if c.ram[0x6f] & 9 != 1 || c.ram[REQUEST] != 0 || c.ram[LEVEL] != 0 || c.ram[5] & 8 != 0 {
@@ -689,7 +704,7 @@ pub fn full_touch_latency_image(stock: &[u16], image: &[u16]) -> Result<(), Stri
             let start = c.cycles;
             if ms == 450 {
                 c.board.stalled_touch = stall;
-                c.board.enqueue(&[0xdd, ID[0], ID[1], ID[2], ID[3], 1, 0x49, 0], false)?;
+                c.board.enqueue(&[0xdd, ID[0], ID[1], ID[2], ID[3], 1, 0x44, 0], false)?;
             }
             fault = fault.or(latency_run(&mut c, image, ms, raw, &mut edge, period)?);
             if ms == 1000 {
@@ -710,7 +725,7 @@ pub fn full_touch_latency_image(stock: &[u16], image: &[u16]) -> Result<(), Stri
                         || c.board.scans != scans || !(10..=25).contains(&((at - start) / 8000)) {
                         return Err(format!("latency {latency}, period {period}: true stall not isolated, flags {:02X}, request {}, level {}, PA3 {}, scans {}, fault {} ms", c.ram[0x6f], c.ram[REQUEST], c.ram[LEVEL], c.ram[5] & 8 != 0, c.board.scans - scans, (at - start) / 8000));
                     }
-                } else if fault.is_some() || c.ram[0x6f] & 9 != 0 || c.ram[REQUEST] != 40 || c.ram[LEVEL] != 40 || c.board.rises == before || c.board.scans <= scans {
+                } else if fault.is_some() || c.ram[0x6f] & 9 != 0 || c.ram[REQUEST] != 41 || c.ram[LEVEL] != 41 || c.board.rises == before || c.board.scans <= scans {
                     return Err(format!("latency {latency}, linked {linked}, period {period}: remote failed/false stall, flags {:02X}, request {}, level {}, rises {}, scans {}, fault {fault:?}", c.ram[0x6f], c.ram[REQUEST], c.ram[LEVEL], c.board.rises - before, c.board.scans - scans));
                 }
             }
@@ -828,12 +843,7 @@ pub fn full_review_image(stock: &[u16], image: &[u16]) -> Result<(), String> {
         verify_level(&lit, 40, "touch review lit fixture")?;
         let mut remote_lit = idle.clone();
         let mut edge = Some(remote_lit.cycles + 100);
-        for _ in 0..10 {
-            let mut next = edge.unwrap_or(remote_lit.cycles);
-            linked_send(&mut remote_lit, image, 1, 0x49, &mut next, period)?;
-            edge = Some(next);
-            full_run(&mut remote_lit, image, 10, 8_000_000, 2048, &mut edge, period)?;
-        }
+        remote_action(&mut remote_lit, image, 1, 0x49, &mut edge, period)?;
         verify_level(&remote_lit, 40, "touch review remote-lit fixture")?;
         let before = remote_lit.board.rises;
         full_run(&mut remote_lit, image, 150, 8_000_000, 2048, &mut edge, period)?;
@@ -1002,19 +1012,20 @@ pub fn full_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), String
         return Err(format!("full release did not reverse: before {before}, request {}, phase {}, flags {:02X}, filter {:02X}", c.ram[REQUEST], c.ram[0x65], c.ram[0x68], c.ram[0x3c]));
     }
     full_run(&mut c, &image, 100, clock, 2048, &mut edge, period)?;
+    let remembered = c.ram[REQUEST];
     let mut next = edge.unwrap_or(c.cycles);
     linked_send(&mut c, &image, 1, 0x49, &mut next, period)?;
     edge = Some(next);
     full_run(&mut c, &image, 30, clock, 2048, &mut edge, period)?;
-    verify_level(&c, 40, "full stock remote preset")?;
+    verify_level(&c, 0, "remote off after local ramp")?;
     full_run(&mut c, &image, 80, clock, 1800, &mut edge, period)?;
     full_run(&mut c, &image, 50, clock, 2048, &mut edge, period)?;
     let mut next = edge.unwrap_or(c.cycles);
     linked_send(&mut c, &image, 2, 0x49, &mut next, period)?;
     edge = Some(next);
     full_run(&mut c, &image, 400, clock, 2048, &mut edge, period)?;
-    if c.ram[REQUEST] != 60 || c.ram[LEVEL] != 60 {
-        return Err(format!("remote preset did not retain stock index: request {}, level {}", c.ram[REQUEST], c.ram[LEVEL]));
+    if c.ram[REQUEST] != remembered || c.ram[LEVEL] != remembered {
+        return Err(format!("expected remote recall {remembered}, request {}, level {}", c.ram[REQUEST], c.ram[LEVEL]));
     }
     let mut same = Cpu::full();
     same.board.eeprom[..4].copy_from_slice(&ID);
@@ -1022,28 +1033,22 @@ pub fn full_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), String
     let mut same_edge = Some(same.cycles + 100);
     full_run(&mut same, &image, 300, clock, 2048, &mut same_edge, period)?;
     full_tap(&mut same, &image, clock, &mut same_edge, period)?;
-    verify_level(&same, 40, "same-level remote fixture")?;
+    verify_level(&same, 40, "pending local tap fixture")?;
     full_run(&mut same, &image, 80, clock, 1800, &mut same_edge, period)?;
     full_run(&mut same, &image, 50, clock, 2048, &mut same_edge, period)?;
     let mut next = same_edge.unwrap_or(same.cycles);
     linked_send(&mut same, &image, 1, 0x49, &mut next, period)?;
     same_edge = Some(next);
     full_run(&mut same, &image, 400, clock, 2048, &mut same_edge, period)?;
-    if same.ram[REQUEST] != 40 || same.ram[LEVEL] != 40 {
-        return Err("same-level remote action failed to cancel pending local tap".into());
+    if same.ram[REQUEST] != 0 || same.ram[LEVEL] != 0 {
+        return Err("remote toggle failed to cancel pending local tap".into());
     }
     let mut ramp = Cpu::full();
     ramp.board.eeprom[..4].copy_from_slice(&ID);
     until(&mut ramp, &image, 1_000_000, |x| x.pc == MAIN)?;
     let mut ramp_edge = Some(ramp.cycles + 100);
     full_run(&mut ramp, &image, 300, clock, 2048, &mut ramp_edge, period)?;
-    for seq in 1..=2 {
-        let mut next = ramp_edge.unwrap_or(ramp.cycles);
-        linked_send(&mut ramp, &image, seq, 0x49, &mut next, period)?;
-        ramp_edge = Some(next);
-        full_run(&mut ramp, &image, 30, clock, 2048, &mut ramp_edge, period)?;
-    }
-    verify_level(&ramp, 60, "same-level remote ramp preset index")?;
+    local_preset(&mut ramp, image, 60, &mut ramp_edge, period)?;
     full_run(&mut ramp, &image, 3_000, clock, 1800, &mut ramp_edge, period)?;
     verify_level(&ramp, 90, "same-level remote ramp limit")?;
     if ramp.ram[0x65] != 3 {
@@ -1051,7 +1056,7 @@ pub fn full_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), String
     }
     for _ in 0..10 {
         let mut next = ramp_edge.unwrap_or(ramp.cycles);
-        linked_send(&mut ramp, &image, 3, 0x49, &mut next, period)?;
+        linked_send(&mut ramp, &image, 3, 0x44, &mut next, period)?;
         ramp_edge = Some(next);
         full_run(&mut ramp, &image, 10, clock, 1800, &mut ramp_edge, period)?;
     }
@@ -1078,14 +1083,14 @@ pub fn full_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), String
     if stall.ram[REQUEST] != 0 || stall.ram[5] & 8 != 0 {
         return Err("full touch stall recovered without reset".into());
     }
-    println!("Full {clock}: same-level remote cancels pending/ramp; release reverses; touch stall latches off; peak stack {}/5", c.peak_depth);
+    println!("Full {clock}: remote cancels pending/ramp; release reverses; touch stall latches off; peak stack {}/5", c.peak_depth);
     if c.board.eeprom != eeprom {
         return Err("full candidate changed synthetic EEPROM".into());
     }
     if c.peak_depth > 5 {
         return Err(format!("full stack exceeded 5: {}", c.peak_depth));
     }
-    println!("Full {clock}: 250 ms toggle, 200 ms double tap without off, 500 ms hold, 40 ms step, 3 s presets, stock remote preset; factory ISR/dimmer bytes unchanged");
+    println!("Full {clock}: 250 ms toggle, 200 ms double tap without off, 500 ms hold, 40 ms step, 3 s local presets, remote toggle; factory ISR/dimmer bytes unchanged");
     full_timing(image, clock)?;
     full_minimum(image, clock)?;
     Ok(())
@@ -1099,20 +1104,11 @@ fn full_minimum(image: &[u16], clock: u32) -> Result<(), String> {
             until(&mut c, image, 1_000_000, |x| x.pc == MAIN)?;
             let mut edge = Some(c.cycles + period / 8);
             full_run(&mut c, image, 350, clock, 2048, &mut edge, period)?;
-            let send = |c: &mut Cpu, edge: &mut Option<u64>, seq: u8, command: u8| -> Result<(), String> {
-                for _ in 0..10 {
-                    let mut next = edge.unwrap_or(c.cycles);
-                    linked_send(c, image, seq, command, &mut next, period)?;
-                    *edge = Some(next);
-                    full_run(c, image, 10, clock, 2048, edge, period)?;
-                }
-                Ok(())
-            };
             let next_seq = if remote_origin {
-                send(&mut c, &mut edge, 1, 0x49)?;
+                remote_action(&mut c, image, 1, 0x49, &mut edge, period)?;
                 full_run(&mut c, image, 60, clock, 2048, &mut edge, period)?;
                 for i in 1..=20 {
-                    send(&mut c, &mut edge, i + 1, 0x45)?;
+                    remote_action(&mut c, image, i + 1, 0x45, &mut edge, period)?;
                 }
                 22
             } else {
@@ -1129,7 +1125,7 @@ fn full_minimum(image: &[u16], clock: u32) -> Result<(), String> {
                 full_run(&mut c, image, offset, clock, 2048, &mut edge, period)?;
                 if remote_origin {
                     for seq in next_seq..=next_seq + 10 {
-                        send(&mut c, &mut edge, seq, 0x45)?;
+                        remote_action(&mut c, image, seq, 0x45, &mut edge, period)?;
                     }
                 }
                 full_run(&mut c, image, 140, clock, 2048, &mut edge, period)?;
@@ -1153,7 +1149,7 @@ fn full_minimum(image: &[u16], clock: u32) -> Result<(), String> {
                         c.ram[REQUEST], c.ram[0x63], c.board.rises - before));
                 }
                 let up_seq = if remote_origin { next_seq + 11 } else { 1 };
-                send(&mut c, &mut edge, up_seq, 0x44)?;
+                remote_action(&mut c, image, up_seq, 0x44, &mut edge, period)?;
                 full_run(&mut c, image, 100, clock, 2048, &mut edge, period)?;
                 verify_level(&c, 21, "remote up after minimum clamp")?;
             }
@@ -1247,14 +1243,7 @@ pub fn full_fault_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), 
         return Err("full touch stall did not latch off".into());
     }
     println!("Full {clock}: touch stall latched off");
-    let mut next = edge.unwrap_or(c.cycles);
-    linked_send(&mut c, &image, 1, 0x49, &mut next, period)?;
-    edge = Some(next);
-    full_run(&mut c, &image, 30, clock, 2048, &mut edge, period)?;
-    let mut next = edge.unwrap_or(c.cycles);
-    linked_send(&mut c, &image, 2, 0x49, &mut next, period)?;
-    edge = Some(next);
-    full_run(&mut c, &image, 100, clock, 2048, &mut edge, period)?;
+    local_preset(&mut c, image, 60, &mut edge, period)?;
     verify_level(&c, 60, "full missing-sync fixture")?;
     edge = None;
     full_run(&mut c, &image, 300, clock, 2048, &mut edge, period)?;
@@ -1271,15 +1260,7 @@ pub fn full_fault_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), 
         until(&mut sync, image, 1_000_000, |x| x.pc == MAIN)?;
         let mut edge = Some(sync.cycles + 100);
         full_run(&mut sync, image, 300, clock, 2048, &mut edge, period)?;
-        for seq in 1..=3 {
-            for _ in 0..10 {
-                let mut next = edge.unwrap_or(sync.cycles);
-                linked_send(&mut sync, image, seq, 0x49, &mut next, period)?;
-                edge = Some(next);
-                full_run(&mut sync, image, 10, clock, 2048, &mut edge, period)?;
-            }
-            full_run(&mut sync, image, 100, clock, 2048, &mut edge, period)?;
-        }
+        local_preset(&mut sync, image, 90, &mut edge, period)?;
         verify_level(&sync, 90, "full max sync fixture")?;
         full_run(&mut sync, image, 500, clock, 2048, &mut edge, period)?;
         if sync.ram[0x6f] & 1 != 0 || sync.ram[REQUEST] != 90 {
@@ -1397,6 +1378,24 @@ pub fn full_fault_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), 
         }
         full_tap(&mut cancel, image, clock, &mut train, period)?;
         verify_level(&cancel, 90, "local recall after canceled restore")?;
+        let mut remote_cancel = sync.clone();
+        for _ in 0..10 {
+            remote_cancel.board.enqueue(&[0xdd, ID[0], ID[1], ID[2], ID[3], 1, 0x49, 0], false)?;
+            full_run(&mut remote_cancel, image, 10, clock, 2048, &mut no_edge, period)?;
+        }
+        if remote_cancel.ram[0x39] != 1 || remote_cancel.ram[0x68] & 32 == 0 {
+            return Err(format!("remote off not accepted during outage {period}: seq {}, cancel {:02X}, packets {}", remote_cancel.ram[0x39], remote_cancel.ram[0x68], remote_cancel.board.packets));
+        }
+        let before = remote_cancel.board.rises;
+        let mut train = Some(remote_cancel.cycles + 100);
+        full_run(&mut remote_cancel, image, 150, clock, 2048, &mut train, period)?;
+        if remote_cancel.ram[0x39] != 1 || remote_cancel.ram[0x6f] & 1 != 0
+            || remote_cancel.ram[0x63] != 90 || remote_cancel.board.rises != before {
+            return Err(format!("remote toggle did not cancel restore at {period}: seq {}, memory {}, flags {:02X}, rises {}", remote_cancel.ram[0x39], remote_cancel.ram[0x63], remote_cancel.ram[0x6f], remote_cancel.board.rises - before));
+        }
+        verify_level(&remote_cancel, 0, "remote off during missing sync")?;
+        remote_action(&mut remote_cancel, image, 2, 0x49, &mut train, period)?;
+        verify_level(&remote_cancel, 90, "remote recall after canceled restore")?;
         let fault_base = sync.clone();
         edge = Some(sync.cycles + 100);
         full_run(&mut sync, image, 100, clock, 2048, &mut edge, period)?;
@@ -1428,15 +1427,7 @@ pub fn full_fault_image(stock: &[u16], clock: u32, image: &[u16]) -> Result<(), 
     until(&mut sensor, image, 1_000_000, |x| x.pc == MAIN)?;
     let mut edge = Some(sensor.cycles + 100);
     full_run(&mut sensor, image, 300, clock, 2048, &mut edge, period)?;
-    for seq in 1..=3 {
-        for _ in 0..10 {
-            let mut next = edge.unwrap_or(sensor.cycles);
-            linked_send(&mut sensor, image, seq, 0x49, &mut next, period)?;
-            edge = Some(next);
-            full_run(&mut sensor, image, 10, clock, 2048, &mut edge, period)?;
-        }
-        full_run(&mut sensor, image, 100, clock, 2048, &mut edge, period)?;
-    }
+    local_preset(&mut sensor, image, 90, &mut edge, period)?;
     verify_level(&sensor, 90, "sensor indication fixture")?;
     sensor.board.stalled_touch = true;
     full_run(&mut sensor, image, 250, clock, 2048, &mut edge, period)?;
@@ -1591,8 +1582,110 @@ fn radio_during_debounce(image: &[u16], period: u64, latency: u32) -> Result<(),
             return Err(format!("radio debounce {samples} at {period}/{latency}: overlap {overlap}, commits {commits}, reads {}, request {}, phase {}, rises {}",
                 c.board.packets, c.ram[REQUEST], c.ram[0x65], c.board.rises));
         }
-        verify_level(&c, 40, "accepted preset after touch noise and four repeats")?;
+        verify_level(&c, 40, "accepted toggle after touch noise and four repeats")?;
     }
+    Ok(())
+}
+
+fn remote_toggle_checks(stock: &[u16], image: &[u16], period: u64, latency: u32) -> Result<(), String> {
+    for (program, mut c, levels) in [
+        (stock, Cpu::receiver(), [40, 60, 90, 0]),
+        (image, Cpu::full(), [40, 0, 40, 0]),
+    ] {
+        c.board.eeprom[..4].copy_from_slice(&ID);
+        c.board.touch_latency = latency;
+        let mut edge = Some(period / 8);
+        full_run(&mut c, program, 500, 8_000_000, 2048, &mut edge, period)?;
+        for (seq, expected) in [254, 255, 0, 1].into_iter().zip(levels) {
+            let mut next = edge.unwrap();
+            linked_send(&mut c, program, seq, 0x49, &mut next, period)?;
+            if c.ram[0x39] != seq {
+                return Err(format!("first button frame not received at {period}/{seq}"));
+            }
+            verify_level(&c, expected, "immediate remote button dispatch")?;
+            edge = Some(next);
+            full_run(&mut c, program, 12, 8_000_000, 2048, &mut edge, period)?;
+            let before = c.board.rises;
+            remote_action(&mut c, program, seq, 0x49, &mut edge, period)?;
+            verify_level(&c, expected, "remote retries must not repeat a press")?;
+            if (c.board.rises != before) != (expected != 0) {
+                return Err(format!("unexpected output after remote retries at {period}/{seq}"));
+            }
+        }
+    }
+
+    let mut c = Cpu::full();
+    c.board.touch_latency = latency;
+    c.board.eeprom[..4].copy_from_slice(&ID);
+    let mut edge = Some(period / 8);
+    full_run(&mut c, image, 500, 8_000_000, 2048, &mut edge, period)?;
+    full_tap(&mut c, image, 8_000_000, &mut edge, period)?;
+    verify_level(&c, 40, "local ON before remote click")?;
+    for (seq, command, expected, memory) in [
+        (1, 0x49, 0, 40), (2, 0x49, 40, 40), (3, 0x44, 41, 41),
+        (4, 0x44, 42, 42), (5, 0x45, 41, 41), (6, 0x49, 0, 41),
+        (7, 0x49, 41, 41),
+    ] {
+        remote_action(&mut c, image, seq, command, &mut edge, period)?;
+        verify_level(&c, expected, "mixed remote click/dial")?;
+        if c.ram[REQUEST] != expected || c.ram[0x63] != memory {
+            return Err(format!("mixed gesture {seq}: request {}, memory {}", c.ram[REQUEST], c.ram[0x63]));
+        }
+    }
+    for lit in [true, false] {
+        if !lit {
+            full_tap(&mut c, image, 8_000_000, &mut edge, period)?;
+        }
+        let original = if lit { 41 } else { 0 };
+        let toggled = if lit { 0 } else { 41 };
+        verify_level(&c, original, "before pairing")?;
+        let mut held = c.clone();
+        let mut train = edge;
+        held.board.enqueue(&[0xee, ID[0], ID[1], ID[2], ID[3], 255, 0, 0], false)?;
+        full_run(&mut held, image, 700, 8_000_000, 2048, &mut train, period)?;
+        if !held.seen[0x4fc] || held.ram[0x39] != 255 || held.ram[0x43] == 0 {
+            return Err("pairing feedback or release guard missing".into());
+        }
+        let mut repeated = held.clone();
+        let mut repeated_train = train;
+        for _ in 0..10 {
+            if repeated.board.radio[97] & 64 == 0 {
+                repeated.board.enqueue(&[0xee, ID[0], ID[1], ID[2], ID[3], 0, 0, 0], false)?;
+            }
+            full_run(&mut repeated, image, 10, 8_000_000, 2048, &mut repeated_train, period)?;
+            if repeated.ram[0x39] == 0 { break; }
+        }
+        full_run(&mut repeated, image, 700, 8_000_000, 2048, &mut repeated_train, period)?;
+        if repeated.ram[0x39] != 0 || repeated.ram[0x4f] != 0 || repeated.ram[0x43] == 0 {
+            return Err(format!("second EE not received at {period}: seq {}, observed {}, guard {}", repeated.ram[0x39], repeated.ram[0x4f], repeated.ram[0x43]));
+        }
+        remote_action(&mut repeated, image, 1, 0x49, &mut repeated_train, period)?;
+        if repeated.ram[0x39] != 1 || output(&repeated) != original || repeated.ram[0x63] != 41 {
+            return Err(format!("second hold lit={lit} at {period}: seq {}, output {}, memory {}", repeated.ram[0x39], output(&repeated), repeated.ram[0x63]));
+        }
+        if lit {
+            let mut dial = held.clone();
+            let mut sync = train;
+            remote_action(&mut dial, image, 0, 0x44, &mut sync, period)?;
+            verify_level(&dial, 42, "dial immediately after pairing")?;
+            remote_action(&mut dial, image, 1, 0x49, &mut sync, period)?;
+            verify_level(&dial, 0, "click following intervening dial")?;
+        }
+        for (gap, seq, expected) in [(0, 0, original), (1200, 0, original), (0, 1, toggled), (1700, 0, toggled)] {
+            let mut trial = held.clone();
+            let mut sync = train;
+            full_run(&mut trial, image, gap, 8_000_000, 2048, &mut sync, period)?;
+            remote_action(&mut trial, image, seq, 0x49, &mut sync, period)?;
+            if output(&trial) != expected || trial.ram[REQUEST] != expected || trial.ram[0x63] != 41
+                || trial.ram[0x39] != seq || trial.board.eeprom != c.board.eeprom {
+                return Err(format!("pairing release lit={lit} gap={gap} seq={seq}: output {}, request {}, memory {}", output(&trial), trial.ram[REQUEST], trial.ram[0x63]));
+            }
+            remote_action(&mut trial, image, seq + 1, 0x49, &mut sync, period)?;
+            let next_target = if expected == 0 { 41 } else { 0 };
+            verify_level(&trial, next_target, "first distinct press after release or lost release")?;
+        }
+    }
+    println!("Remote {period}: stock presets vs immediate toggles, retries, wrap, local/dial recall and pairing-release loss pass");
     Ok(())
 }
 
@@ -1607,6 +1700,7 @@ pub fn radio_image(stock: &[u16], image: &[u16]) -> Result<(), String> {
             return Err(format!("channel 38 dwell differs: stock {reference}, full {actual} cycles"));
         }
         radio_during_debounce(image, period, latency)?;
+        remote_toggle_checks(stock, image, period, latency)?;
         println!("Radio {period}/{latency}: channel 38 dwell stock {:.3} / full {:.3} ms per 400 ms; both debounce overlaps passed",
             reference as f64 / 8000., actual as f64 / 8000.);
     }
@@ -1680,7 +1774,8 @@ pub fn radio_image(stock: &[u16], image: &[u16]) -> Result<(), String> {
             for (i, (name, c, p)) in [("stock", &mut stock_case, stock), ("full", &mut full_case, image)].into_iter().enumerate() {
                 let prior_seq = c.ram[0x39];
                 let id = if wrong { ID[0] ^ 1 } else { ID[0] };
-                let seq = if paired { 1 } else { 2 };
+                // Skip the release sequence after the simulated pairing hold.
+                let seq = if paired { 1 } else { 3 };
                 let start = c.cycles;
                 c.board.enqueue(&[0xdd, id, ID[1], ID[2], ID[3], seq, 0x49, 0], false)?;
                 radio_until(c, p, 1_000_000, |x| x.pc == MAIN && x.board.radio[97] & 0x40 == 0)
@@ -1759,7 +1854,9 @@ fn radio_until(c: &mut Cpu, p: &[u16], budget: u64, condition: impl Fn(&Cpu) -> 
 }
 
 fn radio_state(context: &str, stock: &Cpu, candidate: &Cpu) -> Result<(), String> {
-    let fields = [0x20, 0x21, 0x22, 0x23, 0x39, 0x3d, 0x3f, 0x43];
+    // 3F is the stock-only preset index, 43 the retired touch state now
+    // used to bound suppression of the handheld's pairing release.
+    let fields = [0x20, 0x21, 0x22, 0x23, 0x39, 0x3d];
     for field in fields {
         if stock.ram[field] != candidate.ram[field] {
             return Err(format!("radio {context}: stock/candidate RAM {field:02X} differ {:02X}/{:02X}",
@@ -2729,7 +2826,6 @@ pub fn radio_burst_image(remote: &[u16], stock: &[u16], image: &[u16]) -> Result
                     let origin = c.cycles + phase * 6000 + 8000;
                     let mut stable = 0;
                     let mut commits = 0;
-                    let before = c.board.rises;
                     for &(offset, channel, frame) in &burst {
                         let end = origin + offset + 6400;
                         while c.cycles < end {
@@ -2766,8 +2862,10 @@ pub fn radio_burst_image(remote: &[u16], stock: &[u16], image: &[u16]) -> Result
                         c.step(p)?;
                         if pc == 0x18b && c.pc == 0x18c { commits += 1; }
                     }
-                    let target = if lit && !candidate { 60 } else { 40 };
-                    if commits != 1 || c.ram[0x39] != burst[0].2[5] || c.board.rises == before
+                    let target = match (lit, candidate) { (false, _) => 40, (true, false) => 60, (true, true) => 0 };
+                    let before = c.board.rises;
+                    full_run(&mut c, p, 40, 8_000_000, 2048, &mut Some(next), period)?;
+                    if commits != 1 || c.ram[0x39] != burst[0].2[5] || (c.board.rises != before) != (target != 0)
                         || c.board.eeprom != base.board.eeprom || (candidate && c.ram[REQUEST] != target)
                     {
                         return Err(format!("{name} {period}/{latency} lit={lit} phase {phase}: {commits} commits, {} reads, {} rises",
@@ -2775,7 +2873,7 @@ pub fn radio_burst_image(remote: &[u16], stock: &[u16], image: &[u16]) -> Result
                     }
                     verify_level(&c, target, "gated handheld burst")?;
                 }
-                println!("{name} {period}/{latency} lit={lit}: 64/64 tuned handheld bursts committed once with output");
+                println!("{name} {period}/{latency} lit={lit}: 64/64 tuned handheld bursts committed once with expected output");
             }
         }
     }

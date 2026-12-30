@@ -11,13 +11,14 @@ whether the real receiver is paired.
 
 Start here
 ----------
-The current receiver integration is the "full" build (Review 10), not
+The current receiver integration is the "full" build (Review 11), not
 the earlier "link" experiment. See "Full receiver candidate source" and
 "Radio regressions and limits" below for its behavior and checks. The
 fragment, earlier link and output-disabled diagnostic are separate
 experiments with different timing and limits.
 
   full.asm, gestures.asm    Native 14-bit hook and local gesture routines
+  remote.asm                Accepted handheld clicks and pairing release
   src/asm.rs, src/full.rs   Offline assembler and stock-layout linker
   src/bench.rs              Receiver, timing, fault and radio scenarios
   src/cpu.rs                Instrumented CPU with RAM and context guards
@@ -41,7 +42,12 @@ Review 8 worked for local touch on the test lamp but not for the handheld.
 Restoring stock restored remote operation without a pairing change. The
 Review 10 program readback matched the intended image. On the test lamp
 the handheld button again cycled presets and the dial dimmed the lamp.
-This is a functional observation on one board, not safety qualification.
+
+Review 11 was flashed and its program readback verified. The tester
+reported that the light was much better, but did not separately confirm
+the remote toggle on hardware. The click and pairing-release results
+below are simulations. Neither readback nor a functional observation on
+one board establishes electrical safety.
 
 Earlier touch-only experiments (v6)
 -----------------------------------
@@ -258,10 +264,37 @@ the internal raw sample, not only the synthetic input.
 
 Full receiver candidate source (nominal 8 MHz)
 ---------------------------------------------
-tools/full.asm and tools/src/full.rs build a full stock-derived receiver
-image with only foreground touch/scheduler hooks and a bounded touch-poll
-hook. Factory ISR, dimmer, radio setup, packet decoding and EEPROM code remain
-byte-identical. A separate guard at 04EC controls pairing feedback.
+The full build hooks foreground touch, scheduling, bounded polling,
+accepted commands and pairing feedback. Factory ISR, dimmer, RF setup,
+identity checks, duplicate rejection, dial and EEPROM routines remain
+byte-identical. No handheld update is needed.
+
+Remote click behavior (Review 11)
+---------------------------------
+Each distinct accepted DD/49 immediately toggles off or recalls the last
+nonzero brightness (initially 40). There is no remote double-click window;
+the dial adjusts brightness. After explicit off, turning the dial up starts
+at the active minimum of 20 instead of recalling the previous brightness.
+Local touch gestures keep their own timing.
+After stock commits the sequence at 018B, the branch at 018C checks the
+command in the eight-byte FIFO. Other commands retain the stock dispatch.
+The new handler occupies 0340..0371 within the stock touch routine already
+bypassed by the 03E2 hook. It uses the existing request and memory, not
+the factory preset index or a new EEPROM record.
+
+An accepted EE hold still runs stock pairing and feedback. The 0503 hook
+restores power/brightness and guards the next sequence (including FF to
+00) for 155 ten-millisecond ticks after feedback. The handheld can send a
+DD/49 on release. The guard consumes that sequence once, not the next
+arbitrary click. A missed release burst advances the transmitter sequence
+and the next click is accepted; a dial command clears the guard. If the
+handheld sends EE alone, a genuine next-sequence click inside the guard
+is indistinguishable from release and can be ignored. If no EE reaches
+the receiver, it cannot classify the release as part of a hold. Missing a
+second EE during a longer hold can also make release look like a new click.
+
+Clock and integration
+---------------------
 The receiver config decodes to nominal 8,000,000 CPU cycles/s: 8 MHz IRC,
 forced x2, then /2. The 12 MHz crystal is the RF reference, not the CPU
 clock. The full builder accepts only 8,000,000; it does not offer a 4M
@@ -285,8 +318,8 @@ behavior, not host-only timing fixtures.
 
 The saved full image is review-only and not approved for flashing. The
 exact-image checks cover 250 ms toggle, 200 ms double tap without off,
-hold and step timing, preset expiry, release reversal, same-level remote
-preset cancellation during pending/ramp, stock preset, touch stall and
+hold and step timing, preset expiry, release reversal, remote cancellation
+during pending/ramp, immediate toggling, touch stall and
 stack 5/5. The full candidate clamps remote, local and recalled brightness
 to 20; zero remains explicit off. The stock output-enable helper is not
 patched. The foreground tracks serviced sync transitions through OPTION
@@ -345,7 +378,7 @@ INTEN (section 6.10). Timer phase and pin loading are not measured.
 
 radio-image-check compares both sender paths, bank at 03E3, time tuned
 to channel 38, pairing indication, wrong identity and duplicate handling.
-It injects a preset during each of the first two touch debounce samples.
+It injects a toggle during each of the first two touch debounce samples.
 An accepted command must cancel pending touch without resetting the UI;
 four repeats must not commit again. These FIFO fixtures isolate dispatch,
 not reception.
@@ -358,8 +391,8 @@ For each receiver it sweeps 64 start phases, dark and locally lit, at
 high, RX enabled on the transmitted channel, an empty FIFO and continuous
 tuning (1 ms settling + 0.8 ms packet, assumed). Reception clears Start_RX
 until software re-arms it (WL2610G radio manual sections 7.3 and 8).
-The tests require a single commit and output. Local ON leaves the stock
-preset index unchanged, so the first short press can select 40 again.
+The tests require a single commit and the expected output. After local ON
+at 40, stock selects 60; Review 10 repeated 40; Review 11 switches off.
 This does not model RF demodulation, real oscillator/settling tolerances,
 power, interference, physical touch latency or the output waveform.
 
