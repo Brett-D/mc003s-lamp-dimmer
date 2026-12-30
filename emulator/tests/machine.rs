@@ -40,6 +40,46 @@ fn indirect_and_common_ram() {
 }
 
 #[test]
+fn upper_ram_hypothesis_applies_to_direct_and_indirect_access() {
+    for bank in [2, 3] {
+        for legacy in [false, true] {
+            let mut c = Cpu::default();
+            c.legacy_ram_mirror = legacy;
+            c.ram[3] = 0x80 | (bank << 5);
+            let lower = if bank == 2 { 0x20 } else { 0xa0 };
+            c.ram[4] = lower + 0x1f;
+            c.ram[usize::from(lower)] = 9;
+            c.ram[usize::from(lower + 0x1f)] = 10;
+            let p = program(&[
+                0x3207, 0xa0, 0x3208, 0x80, // Write the first and last slots.
+                0x320, 0xf0, 0x300, 0xff, // Read both back into common RAM.
+            ]);
+            for _ in 0..8 {
+                c.step(&p).unwrap();
+            }
+            let base = usize::from(lower);
+            let observed = (c.ram[base], c.ram[base + 0x1f], c.ram[0x70], c.ram[0x7f]);
+            assert_eq!(observed, if legacy { (7, 8, 7, 8) } else { (9, 10, 0, 0) });
+        }
+    }
+}
+
+#[test]
+fn intflag_reads_mask_without_losing_disabled_pending_sources() {
+    let mut c = Cpu::default();
+    c.ram[12] = 0x11;
+    c.ram[11] = 1;
+    let p = program(&[
+        0x30c, 0xa0, // Read with only TMR0 enabled.
+        0x2a0b, 0x30c, 0xa1, // Enable TP0 and read again, GIE still clear.
+    ]);
+    for _ in 0..5 {
+        c.step(&p).unwrap();
+    }
+    assert_eq!((c.ram[0x20], c.ram[0x21], c.ram[12]), (1, 0x11, 0x11));
+}
+
+#[test]
 fn flag_preservation_and_wrap() {
     let c = run(&[0x32ff, 0x3801, 0x32ff, 0xa0, 0x9a0, 0x3fff, 0xca0, 6]);
     assert_eq!(c.ram[0x20], 1);
@@ -115,6 +155,69 @@ fn tmr0_pauses_for_two_cycles_after_the_write_instruction() {
     assert_eq!((c.ram[1], c.ram[12]), (255, 0));
     c.step(&p).unwrap();
     assert_eq!((c.ram[1], c.ram[12]), (0, 1));
+}
+
+#[test]
+fn tp0_interrupt_follows_824_cycles_and_requires_software_reload() {
+    let mut c = Cpu::default();
+    c.board.write(&mut c.ram, 0x112, 0x41).unwrap();
+    c.board.write(&mut c.ram, 0x113, 0x99).unwrap();
+    c.board.write(&mut c.ram, 0x111, 0x80).unwrap();
+    c.ram[11] = 0x90;
+    let p = program(&[]);
+    for _ in 0..823 {
+        c.step(&p).unwrap();
+    }
+    assert_eq!((c.ram[0x113], c.ram[12]), (0xff, 0));
+    c.step(&p).unwrap();
+    assert_eq!((c.cycles, c.ram[0x113], c.ram[12]), (824, 0, 0x10));
+    c.step(&p).unwrap();
+    assert_eq!((c.pc, c.interrupts), (4, 1));
+    c.board.advance(&mut c.ram, 8);
+    assert_eq!(c.ram[0x113], 1);
+    c.board.write(&mut c.ram, 0x113, 0x99).unwrap();
+    c.board.advance(&mut c.ram, 7);
+    assert_eq!(c.ram[0x113], 0x99);
+    c.board.advance(&mut c.ram, 1);
+    assert_eq!(c.ram[0x113], 0x9a);
+}
+
+#[test]
+fn tp0_rejects_other_modes_and_stops_when_disabled() {
+    let mut c = Cpu::default();
+    assert!(c.board.write(&mut c.ram, 0x111, 0x80).is_err());
+    c.board.write(&mut c.ram, 0x112, 0x41).unwrap();
+    for mode in [0x81, 0xa0] {
+        assert!(c.board.write(&mut c.ram, 0x111, mode).is_err());
+    }
+    c.board.write(&mut c.ram, 0x111, 0x80).unwrap();
+    assert!(c.board.write(&mut c.ram, 0x112, 0).is_err());
+    c.board.advance(&mut c.ram, 24);
+    c.board.write(&mut c.ram, 0x111, 0).unwrap();
+    c.board.advance(&mut c.ram, 24);
+    assert_eq!(c.ram[0x113], 3);
+}
+
+#[test]
+fn long_touch_conversions_can_stall_and_resume() {
+    for latency in [6000, 8192] {
+        let mut c = Cpu::default();
+        c.board.touch_latency = latency;
+        c.board.write(&mut c.ram, 0x195, 0xc0).unwrap();
+        c.board.stalled_touch = true;
+        let p = program(&[]);
+        for _ in 0..latency {
+            c.step(&p).unwrap();
+        }
+        assert_eq!((c.ram[0x195], c.ram[13], c.board.scans), (0xc0, 0, 0));
+        c.board.stalled_touch = false;
+        for _ in 0..latency - 1 {
+            c.step(&p).unwrap();
+        }
+        assert_eq!((c.ram[0x195], c.ram[13], c.board.scans), (0xc0, 0, 0));
+        c.step(&p).unwrap();
+        assert_eq!((c.ram[0x195], c.ram[13], c.board.scans), (0x80, 1, 1));
+    }
 }
 
 fn read_fifo(c: &mut Cpu) -> Result<u8, String> {

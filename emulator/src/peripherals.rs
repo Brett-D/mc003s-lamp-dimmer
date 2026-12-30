@@ -6,6 +6,8 @@ pub struct Board {
     pub eeprom: [u8; 128],
     pub eeprom_ops: Vec<(u8, u8)>,
     pub touch_count: u16,
+    /// Positive cycle count sampled at the start of each conversion.
+    pub touch_latency: u32,
     pub stalled_touch: bool,
     pub scans: u64,
     pub packets: u64,
@@ -21,10 +23,11 @@ pub struct Board {
     spi_byte: u8,
     spi_reg: u8,
     miso: u8,
-    scan_left: u8,
+    scan_left: u32,
     tmr_phase: u16,
     tmr_pause: u8,
     tc_phase: u16,
+    tp_phase: u16,
 }
 
 impl Default for Board {
@@ -33,6 +36,7 @@ impl Default for Board {
             eeprom: [0xff; 128],
             eeprom_ops: Vec::new(),
             touch_count: 2048,
+            touch_latency: 12,
             stalled_touch: false,
             scans: 0,
             packets: 0,
@@ -52,11 +56,13 @@ impl Default for Board {
             tmr_phase: 0,
             tmr_pause: 0,
             tc_phase: 0,
+            tp_phase: 0,
         }
     }
 }
 
 impl Board {
+    /// Force a FIFO fixture without checking CE, RX enable, channel or dwell time.
     pub fn enqueue(&mut self, bytes: &[u8], bad_crc: bool) -> Result<(), String> {
         if !self.fifo.is_empty() || bytes.len() > 255 {
             return Err("invalid or busy mock FIFO".into());
@@ -165,7 +171,19 @@ impl Board {
                 }
                 v &= !15;
             }
-            0x195 if v & 0xc0 == 0xc0 => self.scan_left = 12,
+            0x111 if v & 0x80 != 0 && (v & 0x21 != 0 || r[0x112] != 0x41) => {
+                return Err("unsupported TP0 mode".into());
+            }
+            0x112 if r[0x111] & 0x80 != 0 && v != 0x41 => {
+                return Err("unsupported TP0 clock".into());
+            }
+            0x113 => self.tp_phase = 0,
+            0x195 if v & 0xc0 == 0xc0 => {
+                if self.touch_latency == 0 {
+                    return Err("touch latency must be positive".into());
+                }
+                self.scan_left = self.touch_latency;
+            }
             0x18e..=0x194 => return Err("flash controller is outside the model".into()),
             _ => {}
         }
@@ -174,8 +192,18 @@ impl Board {
     }
 
     pub fn advance(&mut self, r: &mut [u8; 512], cycles: u8) {
+        if r[0x111] & 0xa1 == 0x80 && r[0x112] == 0x41 {
+            self.tp_phase += u16::from(cycles);
+            let ticks = (self.tp_phase / 8) as u8;
+            self.tp_phase %= 8;
+            let (count, overflow) = r[0x113].overflowing_add(ticks);
+            r[0x113] = count;
+            if overflow {
+                r[12] |= 0x10;
+            }
+        }
         if self.scan_left != 0 && !self.stalled_touch {
-            self.scan_left = self.scan_left.saturating_sub(cycles);
+            self.scan_left = self.scan_left.saturating_sub(u32::from(cycles));
             if self.scan_left == 0 {
                 r[0x195] &= !0x40;
                 [r[0x196], r[0x197]] = self.touch_count.to_be_bytes();

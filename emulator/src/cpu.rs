@@ -14,6 +14,8 @@ pub struct Cpu {
     pub cycles: u64,
     pub interrupts: u64,
     pub peak_depth: usize,
+    /// Compare against the old assumption that upper-bank RAM aliases lower banks.
+    pub legacy_ram_mirror: bool,
     w: u8,
     stack: Vec<usize>,
     sleeping: bool,
@@ -33,6 +35,7 @@ impl Default for Cpu {
             cycles: 0,
             interrupts: 0,
             peak_depth: 0,
+            legacy_ram_mirror: false,
             w: 0,
             stack: Vec::with_capacity(5),
             sleeping: false,
@@ -88,6 +91,8 @@ impl Cpu {
         let off = a & 127;
         let result = match off {
             0 | 2..=4 | 10..=12 | 0x70..=0x7f => off,
+            // Hypothesis: these undocumented slots behave like the null register.
+            0x20..=0x3f if a >= 256 && !self.legacy_ram_mirror => 0,
             1 | 5 | 6 | 0x20..=0x3f => a & 255,
             0x40..=0x6f if a >= 128 => return Err("unmapped RAM".into()),
             _ => a,
@@ -100,6 +105,8 @@ impl Cpu {
             0 => 0,
             2 => self.pc as u8,
             5 | 6 => self.board.port(&self.ram, a),
+            // WL2610G core section 6.10: a read masks, but does not clear, pending flags.
+            12 => self.ram[12] & self.ram[11],
             _ => self.ram[a],
         }
     }
